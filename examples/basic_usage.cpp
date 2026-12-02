@@ -1,13 +1,19 @@
-#include <cassert>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <iostream>
 #include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 
 #include "refl/refl.hpp"
 
 // 1. 零宏聚合体：开箱即用
 struct ServerConfig {
   std::string host;
-  uint16_t port;
+  std::uint16_t port;
   bool tls;
 };
 
@@ -56,6 +62,18 @@ class SecretBox {
 
 enum class LogLevel { Trace = 0, Info = 1, Warn = 2, Error = 3 };
 
+namespace {
+
+bool check(bool condition, const char* message) {
+  if (!condition) {
+    std::cerr << "Check failed: " << message << '\n';
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 int main() {
   ServerConfig cfg{"127.0.0.1", 8443, true};
   std::cout << "Struct name: " << refl::meta<ServerConfig>::struct_name()
@@ -67,22 +85,30 @@ int main() {
   });
 
   Account acc{1001, "alice"};
-  size_t hint = 0;
+  std::size_t hint = 0;
   refl::dispatch_by_name_with_hint(acc, "user_id", hint, [](auto& f) {
     if constexpr (std::same_as<std::remove_cvref_t<decltype(f)>, int>) {
       f = 2002;
     }
   });
-  assert(acc.id() == 2002);
-  assert(refl::get<"username">(acc) == "alice");
+  if (!check(acc.id() == 2002, "acc.id() == 2002") ||
+      !check(refl::get<"username">(acc) == "alice",
+             "refl::get<\"username\">(acc) == \"alice\"")) {
+    return 1;
+  }
 
   SecretBox box{};
   refl::dispatch_by_name(box, "code", [](auto& f) { f = 204; });
-  assert(box.code() == 204);
+  if (!check(box.code() == 204, "box.code() == 204")) {
+    return 1;
+  }
 
   auto lv = refl::name_to_enum<LogLevel>("Warn");
-  assert(lv == LogLevel::Warn);
-  assert(refl::enum_to_name(*lv) == "Warn");
+  if (!check(lv == LogLevel::Warn, "lv == LogLevel::Warn") ||
+      !check(refl::enum_to_name(*lv) == "Warn",
+             "refl::enum_to_name(*lv) == \"Warn\"")) {
+    return 1;
+  }
   std::cout << "Enum Warn = " << static_cast<int>(*lv) << "\n";
   return 0;
 }

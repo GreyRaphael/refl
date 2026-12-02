@@ -1,14 +1,14 @@
 # refl (C++20+ Header-Only Reflection)
 
-纯 C++20+、零第三方运行时依赖、100% 无宏风格的 Header-Only 编译期反射库，跨平台支持 **Linux / macOS / Windows**，面向高性能序列化与元编程基础设施设计，并为 C++26 P2996 静态反射提供平滑后端扩展。
+纯 C++20+、零第三方运行时依赖、100% 无宏风格的 Header-Only 编译期反射库，跨平台支持 **Linux / macOS / Windows**，面向高性能序列化与元编程基础设施设计。默认生产基线为 **C++20+**，同时提供 C++26 P2996 静态反射的**实验性预览特性（Preview，默认 `REFL_ENABLE_CXX26=OFF`）**。
 
 ## 核心特性
 
-- **纯 C++20+ Header-Only & 零外部依赖**：仅依赖 C++20 标准库（兼容 `-fno-exceptions`），不依赖 `frozen` 或任何第三方头文件。
+- **纯 C++20+ Header-Only & 零外部依赖**：以 **C++20+** 为默认生产基线，仅依赖标准库（兼容 `-fno-exceptions`），不依赖 `frozen` 或任何第三方头文件。
 - **100% 无宏 & 统一 IR (`refl::meta<T>`)**：
   - 聚合体结构体（默认支持最多 `128` 字段，可通过 `scripts/gen_bind.py` 重新生成）开箱即用，支持 `___` 前缀关键字转义（如 `___class` 映射为 `"class"`，同时保留 `raw_name == "___class"`）。
   - 非聚合体、字段别名（`refl::alias<"name">`）、跳过字段（`refl::skip`）、必填标记（`refl::required`）、类型别名（`meta_config<T>::name`）及自定义属性标签（继承 `refl::attr_tag`）均通过非侵入式 `refl::meta_config<T>` 声明。
-  - 为私有成员反射预留无宏侵入式扩展口 `refl::reflect_access`（友元 + `static constexpr auto refl_fields()`），并在 C++26 后端提供 `refl::allow_private_reflection_v<T>` 显式 opt-in 开关（默认 `false` 遵守 `access_context::current()`）。
+  - 为私有成员反射预留无宏侵入式扩展口 `refl::reflect_access`（友元 + `static constexpr auto refl_fields()`），并在 C++26 预览后端提供 `refl::allow_private_reflection_v<T>` 显式 opt-in 开关（默认 `false` 遵守 `access_context::current()`）。
 - **Zero-UB & 极速分发**：
   - 彻底杜绝假对象地址偏移算术与未对齐强转，使用结构化绑定单次访问与安全指针比较。
   - 编译器自研 `consteval` 查找表：`refl::static_string_map`（`<= 12` 线性扫描，`> 12` FNV-1a 开放寻址哈希表）与 `refl::static_int_map`（跨度 `<= 256` O(1) 稠密表，否则二分查找）。
@@ -17,25 +17,31 @@
   - `for_each_field`、`dispatch_by_index`、`dispatch_by_name`、`dispatch_by_name_with_hint` 原生支持返回 `bool` 或任意 `expected<void, E>`（如 `std::expected`、`iguana::expected`、`tl::expected`）并自动短路传播错误，零耦合任何特定错误库。
 - **完整枚举反射**：
   - 支持 `refl::enum_to_name`、`refl::name_to_enum`、`refl::enum_count`、`refl::enum_entries`、`refl::enum_values`、`refl::enum_names`、`refl::for_each_enum`。
-  - 支持自动范围探测（`refl::enum_range<E>`）、稀疏值列表（`enum_config<E>::values`）与自定义名值映射（`enum_config<E>::entries`）；C++26 下自动使用 `std::meta::enumerators_of`。
-- **C++26 P2996 就绪**：
-  - `include/refl/backend_cxx26.hpp` 支持继承体系基类递归收集、`refl::skip_base` / `refl::skip_base_v`、`[[= ...]]` 注解与 `attr_tag` 统一桥接。
+  - 支持自动范围探测（`refl::enum_range<E>`）、稀疏值列表（`enum_config<E>::values`）与自定义名值映射（`enum_config<E>::entries`）；C++26 预览后端下使用 `std::meta::enumerators_of`。
+- **C++26 P2996 实验性预览后端（Preview，默认 `REFL_ENABLE_CXX26=OFF`）**：
+  - `include/refl/backend_cxx26.hpp` 提供实验性预览支持（需要支持 P2996 `<meta>` 与 `-freflection` 的试验编译器），支持继承体系基类递归收集、`refl::skip_base` / `refl::skip_base_v`、`[[= ...]]` 注解与 `attr_tag` 统一桥接；生产环境请继续使用默认 C++20+ 后端。
 
 ## 编译器基线
 
 - **Linux**: GCC 11+ / Clang 15+
 - **macOS**: Apple Clang 15+
-- **Windows**: MSVC 2022 17.8+（CMake INTERFACE target 自动附加 `/Zc:__cplusplus /utf-8 /bigobj`）
+- **Windows**: MSVC 2022 17.8+（需启用 `/std:c++20` 或更高；库自身检测 `_MSVC_LANG` 且 `refl::refl` 不向消费端注入全局编译选项；若反射大型结构体或使用非 ASCII 源码，建议按需在消费端自行启用 `/bigobj`、`/utf-8` 或 `/Zc:__cplusplus`）
 
 ## 快速上手
 
 ```cpp
-#include "refl/refl.hpp"
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <iostream>
+#include <string>
+#include <type_traits>
+
+#include "refl/refl.hpp"
 
 struct Config {
   std::string host;
-  uint16_t port;
+  std::uint16_t port;
   bool tls;
 };
 
@@ -51,9 +57,10 @@ int main() {
     std::cout << info.name << " = " << val << "\n";
   });
 
-  size_t hint = 0;
+  std::size_t hint = 0;
   refl::dispatch_by_name_with_hint(cfg, "port", hint, [](auto& val) {
-    if constexpr (std::same_as<std::remove_cvref_t<decltype(val)>, uint16_t>) {
+    if constexpr (std::same_as<std::remove_cvref_t<decltype(val)>,
+                               std::uint16_t>) {
       val = 9000;
     }
   });
@@ -70,13 +77,21 @@ ctest --test-dir build --output-on-failure
 ./build/bench_dispatch
 ```
 
-开启 ASan + UBSan：
+开启 ASan + UBSan（GCC / Clang）：
 
 ```bash
 cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DREFL_ENABLE_SANITIZERS=ON
 cmake --build build-asan
 ctest --test-dir build-asan --output-on-failure
 ```
+
+常用 CMake 选项：
+- `REFL_BUILD_TESTS`：构建单元测试（顶层默认 `ON`，若显式 `-DBUILD_TESTING=OFF` 或作为子项目则默认 `OFF`）
+- `REFL_BUILD_EXAMPLES`：构建示例程序（顶层默认 `ON`，子项目默认 `OFF`）
+- `REFL_BUILD_BENCHMARKS`：构建基准测试（默认 `OFF`）
+- `REFL_ENABLE_SANITIZERS`：开启 ASan + UBSan 与 `-fno-sanitize-recover=all`（默认 `OFF`，仅 GCC/Clang）
+- `REFL_ENABLE_CXX26`：开启实验性 C++26 P2996 反射预览编译标志（默认 `OFF`）
+- `REFL_WERROR`：在内部测试/示例/基准目标中将警告视为错误（默认 `OFF`）
 
 ## CMake 集成
 
@@ -94,10 +109,10 @@ include(FetchContent)
 FetchContent_Declare(
   refl
   GIT_REPOSITORY https://github.com/GreyRaphael/refl.git
-  GIT_TAG main
+  GIT_TAG v0.1.0 # 建议固定到发布标签或 commit SHA
 )
 FetchContent_MakeAvailable(refl)
 target_link_libraries(your_app PRIVATE refl::refl)
 ```
 
-作为子项目引入时，`REFL_BUILD_TESTS` 与 `REFL_BUILD_EXAMPLES` 自动默认为 `OFF`；也可以直接把 `include/refl` 加入头文件搜索路径零 CMake 引入 `#include "refl/refl.hpp"`。
+作为子项目引入时，`REFL_BUILD_TESTS` 与 `REFL_BUILD_EXAMPLES` 自动默认为 `OFF`；也可以直接把 `include` 加入头文件搜索路径零 CMake 引入 `#include "refl/refl.hpp"`。

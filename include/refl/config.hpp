@@ -1,5 +1,9 @@
 #pragma once
 
+#define REFL_VERSION_MAJOR 0
+#define REFL_VERSION_MINOR 1
+#define REFL_VERSION_PATCH 0
+
 #if defined(_MSC_VER)
 #  define REFL_COMPILER_MSVC 1
 #  if _MSVC_LANG < 202002L
@@ -50,12 +54,14 @@
 #  define REFL_NOINLINE __attribute__((noinline))
 #endif
 
-#if defined(__cpp_impl_reflection) && __cpp_impl_reflection >= 202406L
-#  define REFL_HAS_CXX26_REFLECTION 1
-#elif defined(__cpp_reflection) && __cpp_reflection >= 202406L
-#  define REFL_HAS_CXX26_REFLECTION 1
-#else
-#  define REFL_HAS_CXX26_REFLECTION 0
+#ifndef REFL_HAS_CXX26_REFLECTION
+#  if defined(__cpp_impl_reflection) && __cpp_impl_reflection >= 202406L
+#    define REFL_HAS_CXX26_REFLECTION 1
+#  elif defined(__cpp_reflection) && __cpp_reflection >= 202406L
+#    define REFL_HAS_CXX26_REFLECTION 1
+#  else
+#    define REFL_HAS_CXX26_REFLECTION 0
+#  endif
 #endif
 
 namespace refl::detail {

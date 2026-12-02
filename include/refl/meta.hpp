@@ -78,15 +78,18 @@ template <typename Tuple, size_t ActiveCount>
 consteval std::array<size_t, ActiveCount> compute_active_indices() noexcept {
   std::array<size_t, ActiveCount> res{};
   constexpr size_t N = std::tuple_size_v<Tuple>;
-  [&]<size_t... Is>(std::index_sequence<Is...>) {
+  if constexpr (N > 0 && ActiveCount > 0) {
+    constexpr auto skipped = []<size_t... Is>(std::index_sequence<Is...>) {
+      return std::array<bool, N>{
+          std::tuple_element_t<Is, Tuple>::is_skipped...};
+    }(std::make_index_sequence<N>{});
     size_t pos = 0;
-    (([&] {
-       if constexpr (!std::tuple_element_t<Is, Tuple>::is_skipped) {
-         res[pos++] = Is;
-       }
-     })(),
-     ...);
-  }(std::make_index_sequence<N>{});
+    for (size_t i = 0; i < N; ++i) {
+      if (!skipped[i]) {
+        res[pos++] = i;
+      }
+    }
+  }
   return res;
 }
 
@@ -415,6 +418,20 @@ struct meta {
     return get<index_of<Name>()>(obj);
   }
 
+ private:
+  template <size_t ActiveIdx, auto MemberPtr>
+  static consteval bool match_descriptor_ptr() noexcept {
+    using desc_t =
+        std::tuple_element_t<active_to_raw[ActiveIdx], descriptor_tuple_t>;
+    if constexpr (std::same_as<
+                      std::remove_cvref_t<decltype(desc_t::member_ptr)>,
+                      std::remove_cvref_t<decltype(MemberPtr)>>) {
+      return desc_t::member_ptr == MemberPtr;
+    }
+    return false;
+  }
+
+ public:
   template <auto MemberPtr>
   [[nodiscard]] static consteval std::optional<size_t>
   find_member_index() noexcept {
@@ -422,37 +439,29 @@ struct meta {
       return std::nullopt;
     }
     else if constexpr (uses_descriptors) {
-      std::optional<size_t> res;
-      [&]<size_t... Is>(std::index_sequence<Is...>) {
-        (([&] {
-           if (!res) {
-             using desc_t =
-                 std::tuple_element_t<active_to_raw[Is], descriptor_tuple_t>;
-             if constexpr (std::same_as<
-                               std::remove_cvref_t<decltype(desc_t::member_ptr)>,
-                               std::remove_cvref_t<decltype(MemberPtr)>>) {
-               if (desc_t::member_ptr == MemberPtr) {
-                 res = Is;
-               }
-             }
-           }
-         })(),
-         ...);
+      constexpr auto matched = []<size_t... Is>(std::index_sequence<Is...>) {
+        return std::array<bool, count>{
+            match_descriptor_ptr<Is, MemberPtr>()...};
       }(std::make_index_sequence<count>{});
-      return res;
+      for (size_t i = 0; i < count; ++i) {
+        if (matched[i]) {
+          return i;
+        }
+      }
+      return std::nullopt;
     }
     else {
       constexpr std::string_view target = detail::member_ptr_name<MemberPtr>();
-      std::optional<size_t> res;
-      [&]<size_t... Is>(std::index_sequence<Is...>) {
-        (([&] {
-           if (!res && field_info<Is>::raw_name == target) {
-             res = Is;
-           }
-         })(),
-         ...);
+      constexpr auto raw_names = []<size_t... Is>(std::index_sequence<Is...>) {
+        return std::array<std::string_view, count>{
+            field_info<Is>::raw_name...};
       }(std::make_index_sequence<count>{});
-      return res;
+      for (size_t i = 0; i < count; ++i) {
+        if (raw_names[i] == target) {
+          return i;
+        }
+      }
+      return std::nullopt;
     }
   }
 

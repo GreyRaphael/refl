@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 
 #include "refl/config.hpp"
@@ -13,7 +14,8 @@ namespace refl {
 
 [[nodiscard]] constexpr uint64_t fnv1a_64(std::string_view sv) noexcept {
   uint64_t hash = 14695981039346656037ULL;
-  for (unsigned char ch : sv) {
+  for (char c : sv) {
+    const auto ch = static_cast<unsigned char>(c);
     hash ^= static_cast<uint64_t>(ch);
     hash *= 1099511628211ULL;
   }
