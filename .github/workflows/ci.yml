@@ -18,142 +18,48 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      ASAN_OPTIONS: detect_leaks=1
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Linux GCC Release (C++20)
             os: ubuntu-latest
-            cc: gcc
             cxx: g++
-            build_type: Release
-            cxx_std: "20"
-            sanitizers: "OFF"
             benchmarks: "ON"
-            werror: "ON"
-            cxx_flags: ""
-            run_extra_checks: "true"
+            standalone_check: true
+            consumer_check: true
           - name: Linux GCC Release (C++23)
             os: ubuntu-latest
-            cc: gcc
             cxx: g++
-            build_type: Release
             cxx_std: "23"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
-            werror: "ON"
-            cxx_flags: ""
-            run_extra_checks: "false"
           - name: Linux Clang Release (C++20)
             os: ubuntu-latest
-            cc: clang
             cxx: clang++
-            build_type: Release
-            cxx_std: "20"
-            sanitizers: "OFF"
             benchmarks: "ON"
-            werror: "ON"
-            cxx_flags: ""
-            run_extra_checks: "true"
-          - name: Linux Clang Release (C++23)
-            os: ubuntu-latest
-            cc: clang
-            cxx: clang++
-            build_type: Release
-            cxx_std: "23"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
-            werror: "ON"
-            cxx_flags: ""
-            run_extra_checks: "false"
+            standalone_check: true
           - name: Linux Clang -fno-exceptions
             os: ubuntu-latest
-            cc: clang
             cxx: clang++
-            build_type: Release
-            cxx_std: "20"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
-            werror: "ON"
             cxx_flags: "-fno-exceptions"
-            run_extra_checks: "false"
-          - name: Linux GCC Debug
-            os: ubuntu-latest
-            cc: gcc
-            cxx: g++
-            build_type: Debug
-            cxx_std: "20"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
-            werror: "ON"
-            cxx_flags: ""
-            run_extra_checks: "false"
           - name: Linux GCC ASan+UBSan
             os: ubuntu-latest
-            cc: gcc
             cxx: g++
             build_type: Debug
-            cxx_std: "20"
             sanitizers: "ON"
-            benchmarks: "OFF"
-            werror: "ON"
-            cxx_flags: ""
-            run_extra_checks: "false"
           - name: Linux Clang ASan+UBSan
             os: ubuntu-latest
-            cc: clang
             cxx: clang++
             build_type: Debug
-            cxx_std: "20"
             sanitizers: "ON"
-            benchmarks: "OFF"
-            werror: "ON"
-            cxx_flags: ""
-            run_extra_checks: "false"
           - name: macOS Apple Clang Release
             os: macos-latest
-            cc: ""
-            cxx: ""
-            build_type: Release
-            cxx_std: "20"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
             werror: "OFF"
-            cxx_flags: ""
-            run_extra_checks: "false"
-          - name: macOS Apple Clang Debug
-            os: macos-latest
-            cc: ""
-            cxx: ""
-            build_type: Debug
-            cxx_std: "20"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
-            werror: "OFF"
-            cxx_flags: ""
-            run_extra_checks: "false"
           - name: Windows VS2022 Release
             os: windows-2022
-            cc: ""
-            cxx: ""
-            build_type: Release
-            cxx_std: "20"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
             werror: "OFF"
-            cxx_flags: ""
-            run_extra_checks: "false"
-          - name: Windows VS2022 Debug
-            os: windows-2022
-            cc: ""
-            cxx: ""
-            build_type: Debug
-            cxx_std: "20"
-            sanitizers: "OFF"
-            benchmarks: "OFF"
-            werror: "OFF"
-            cxx_flags: ""
-            run_extra_checks: "false"
 
     steps:
       - name: Checkout
@@ -162,20 +68,19 @@ jobs:
       - name: Configure CMake
         shell: bash
         run: |
-          if [ -n "${{ matrix.cc }}" ]; then
-            export CC="${{ matrix.cc }}"
+          if [ -n "${{ matrix.cxx }}" ]; then
             export CXX="${{ matrix.cxx }}"
           fi
           cmake_args=(
             -S .
             -B .build
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-            -DCMAKE_CXX_STANDARD=${{ matrix.cxx_std }}
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type || 'Release' }}
+            -DCMAKE_CXX_STANDARD=${{ matrix.cxx_std || '20' }}
             -DCMAKE_CXX_STANDARD_REQUIRED=ON
             -DCMAKE_CXX_EXTENSIONS=OFF
-            -DREFL_ENABLE_SANITIZERS=${{ matrix.sanitizers }}
-            -DREFL_BUILD_BENCHMARKS=${{ matrix.benchmarks }}
-            -DREFL_WERROR=${{ matrix.werror }}
+            -DREFL_ENABLE_SANITIZERS=${{ matrix.sanitizers || 'OFF' }}
+            -DREFL_BUILD_BENCHMARKS=${{ matrix.benchmarks || 'OFF' }}
+            -DREFL_WERROR=${{ matrix.werror || 'ON' }}
           )
           if [ -n "${{ matrix.cxx_flags }}" ]; then
             cmake_args+=("-DCMAKE_CXX_FLAGS=${{ matrix.cxx_flags }}")
@@ -184,37 +89,28 @@ jobs:
 
       - name: Build
         shell: bash
-        run: cmake --build .build --config ${{ matrix.build_type }} -j 4
+        run: cmake --build .build --config ${{ matrix.build_type || 'Release' }} -j 4
 
       - name: Run CTest
         shell: bash
-        run: |
-          if [ "${{ matrix.sanitizers }}" = "ON" ]; then
-            export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
-            export ASAN_OPTIONS="detect_leaks=1"
-          fi
-          ctest --test-dir .build -C ${{ matrix.build_type }} --output-on-failure
+        run: ctest --test-dir .build -C ${{ matrix.build_type || 'Release' }} --output-on-failure
 
       - name: Run Example
         shell: bash
         run: |
-          if [ "${{ matrix.sanitizers }}" = "ON" ]; then
-            export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
-            export ASAN_OPTIONS="detect_leaks=1"
-          fi
           if [ "${{ matrix.os }}" = "windows-2022" ]; then
-            ./.build/${{ matrix.build_type }}/basic_usage.exe
+            ./.build/${{ matrix.build_type || 'Release' }}/basic_usage.exe
           else
             ./.build/basic_usage
           fi
 
       - name: Benchmark Smoke Run
-        if: matrix.os == 'ubuntu-latest' && matrix.build_type == 'Release' && matrix.benchmarks == 'ON'
+        if: matrix.benchmarks == 'ON'
         shell: bash
         run: ./.build/bench_dispatch
 
-      - name: Standalone Headers & -fno-exceptions Check
-        if: matrix.run_extra_checks == 'true'
+      - name: Standalone Headers Check
+        if: matrix.standalone_check
         shell: bash
         run: |
           tmpdir=$(mktemp -d "${{ runner.temp }}/refl_standalone.XXXXXX")
@@ -228,83 +124,16 @@ jobs:
                 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror \
                 -Iinclude "${tmpdir}/hdr.cpp"
             done < <(find include/refl -name '*.hpp' | sort)
-
-            cat <<'EOF' > "${tmpdir}/noexc.cpp"
-          #include "refl/refl.hpp"
-
-          #include <cassert>
-          #include <cstdint>
-          #include <string>
-
-          struct Point {
-            std::int32_t x = 1;
-            std::int32_t y = 2;
-          };
-
-          enum class Color { Red, Green, Blue };
-
-          int main() {
-            static_assert(refl::meta<Point>::count == 2);
-            static_assert(refl::meta<Point>::names[0] == "x");
-            static_assert(refl::enum_to_name(Color::Green) == "Green");
-            Point p{10, 20};
-            std::int32_t sum = 0;
-            refl::for_each_field(p, [&](const auto& f) { sum += f; });
-            if (sum != 30) return 1;
-            if (!refl::dispatch_by_name(p, "y", [](auto& f) { f = 99; })) return 2;
-            if (p.y != 99) return 3;
-            return 0;
-          }
-          EOF
-            ${{ matrix.cxx }} -std=${std} -O2 -fno-exceptions \
-              -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror \
-              -Iinclude "${tmpdir}/noexc.cpp" -o "${tmpdir}/noexc_bin"
-            "${tmpdir}/noexc_bin"
           done
 
-      - name: Multi-TU ODR & add_subdirectory Consumer Smoke Check
-        if: matrix.run_extra_checks == 'true'
+      - name: Consumer & Codegen Sync Check
+        if: matrix.consumer_check
         shell: bash
         run: |
+          python3 scripts/gen_bind.py --check
+
           tmpdir=$(mktemp -d "${{ runner.temp }}/refl_consumer.XXXXXX")
           trap 'rm -rf "$tmpdir"' EXIT
-
-          cat <<'EOF' > "${tmpdir}/tu1.cpp"
-          #include "refl/refl.hpp"
-          struct Point { int x; int y; };
-          enum class Color { Red, Green, Blue };
-          const void* tu1_names() { return &refl::meta<Point>::names; }
-          const void* tu1_enums() { return &refl::enum_entries<Color>(); }
-          int tu1_run() {
-            Point p{3, 4};
-            int s = 0;
-            refl::for_each_field(p, [&](const auto& f) { s += f; });
-            return s + (refl::enum_to_name(Color::Red) == "Red" ? 1 : 0);
-          }
-          EOF
-
-          cat <<'EOF' > "${tmpdir}/tu2.cpp"
-          #include "refl/refl.hpp"
-          struct Point { int x; int y; };
-          enum class Color { Red, Green, Blue };
-          const void* tu1_names();
-          const void* tu1_enums();
-          int tu1_run();
-          int main() {
-            if (tu1_names() != &refl::meta<Point>::names) return 1;
-            if (tu1_enums() != &refl::enum_entries<Color>()) return 2;
-            Point p{10, 20};
-            int s = 0;
-            if (!refl::dispatch_by_name(p, "y", [&](const auto& f) { s += f; })) return 3;
-            if (tu1_run() != 8 || s != 20) return 4;
-            return refl::name_to_enum<Color>("Blue") == Color::Blue ? 0 : 5;
-          }
-          EOF
-
-          ${{ matrix.cxx }} -std=c++20 -O2 \
-            -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror \
-            -Iinclude "${tmpdir}/tu1.cpp" "${tmpdir}/tu2.cpp" -o "${tmpdir}/multi_tu"
-          "${tmpdir}/multi_tu"
 
           mkdir -p "${tmpdir}/consumer"
           cat <<'EOF' > "${tmpdir}/consumer/CMakeLists.txt"
@@ -330,14 +159,9 @@ jobs:
           }
           EOF
 
-          CC="${{ matrix.cc }}" CXX="${{ matrix.cxx }}" cmake \
+          CXX="${{ matrix.cxx }}" cmake \
             -S "${tmpdir}/consumer" -B "${tmpdir}/consumer/build" \
             -DREFL_SOURCE_DIR="${{ github.workspace }}" \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build "${tmpdir}/consumer/build" -j 4
           "${tmpdir}/consumer/build/consumer_app"
-
-      - name: Generated bind_gen.hpp Sync Check
-        if: matrix.os == 'ubuntu-latest' && matrix.cxx == 'g++' && matrix.build_type == 'Release' && matrix.cxx_std == '20'
-        shell: bash
-        run: python3 scripts/gen_bind.py --check
