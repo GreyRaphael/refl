@@ -400,6 +400,29 @@ consteval std::size_t aggregate_field_count() noexcept {
 // Zero-SIOF compile-time member address source: initializes `dummy` (never
 // `value`), so T's constructor and destructor never run at runtime and no
 // global runtime object storage is emitted when used inside consteval.
+#if REFL_COMPILER_MSVC
+template <typename T, bool = std::is_trivially_destructible_v<T>>
+struct fake_union {
+  union storage {
+    char dummy{};
+    T value;
+    constexpr storage() noexcept : dummy{} {}
+    constexpr ~storage() noexcept = default;
+  };
+  inline static constexpr storage instance{};
+};
+
+template <typename T>
+struct fake_union<T, false> {
+  union storage {
+    char dummy{};
+    T value;
+    constexpr storage() noexcept : dummy{} {}
+    ~storage() noexcept {}
+  };
+  inline static constinit storage instance{};
+};
+#else
 template <typename T>
 struct fake_union {
   union storage {
@@ -410,6 +433,7 @@ struct fake_union {
   };
   inline static constexpr storage instance{};
 };
+#endif
 
 #if REFL_COMPILER_MSVC
 // Keep wrapped member pointer at namespace scope for MSVC 17.8+ NTTP rules.

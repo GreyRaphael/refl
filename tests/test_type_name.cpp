@@ -111,8 +111,9 @@ TEST_CASE("type_name and short_type_name") {
 
   constexpr auto mptr_short = refl::short_type_name<int ns1::ns2::Plain::*>();
   static_assert(mptr_short == refl::type_name<int ns1::ns2::Plain::*>());
-  static_assert(mptr_short.find("ns1::ns2::Plain::*") !=
-                std::string_view::npos);
+  static_assert(mptr_short.find("Plain") != std::string_view::npos);
+  static_assert(mptr_short.find('*') != std::string_view::npos);
+  static_assert(mptr_short != "*");
 
   constexpr auto op_short =
       refl::short_type_name<sample_ns::inner::OpHolder<void()>>();

@@ -161,15 +161,26 @@ struct msvc_member_ptr_box {
 template <typename Ptr>
 msvc_member_ptr_box(Ptr) -> msvc_member_ptr_box<Ptr>;
 
-template <typename T>
+template <typename T, bool = std::is_trivially_destructible_v<T>>
 struct msvc_fake_union {
   union storage {
     char dummy{};
     T value;
     constexpr storage() noexcept : dummy{} {}
-    constexpr ~storage() noexcept {}
+    constexpr ~storage() noexcept = default;
   };
   inline static constexpr storage instance{};
+};
+
+template <typename T>
+struct msvc_fake_union<T, false> {
+  union storage {
+    char dummy{};
+    T value;
+    constexpr storage() noexcept : dummy{} {}
+    ~storage() noexcept {}
+  };
+  inline static constinit storage instance{};
 };
 
 template <auto MemberPtr>
