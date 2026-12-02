@@ -334,8 +334,4 @@ jobs:
       - name: Generated bind_gen.hpp Sync Check
         if: matrix.os == 'ubuntu-latest' && matrix.cxx == 'g++' && matrix.build_type == 'Release' && matrix.cxx_std == '20'
         shell: bash
-        run: |
-          tmpdir=$(mktemp -d "${{ runner.temp }}/refl_gen.XXXXXX")
-          trap 'rm -rf "$tmpdir"' EXIT
-          python3 scripts/gen_bind.py --output "${tmpdir}/bind_gen.hpp"
-          diff -u include/refl/detail/bind_gen.hpp "${tmpdir}/bind_gen.hpp"
+        run: python3 scripts/gen_bind.py --check

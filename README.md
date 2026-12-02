@@ -9,10 +9,11 @@
   - 聚合体结构体（默认支持最多 `128` 字段，可通过 `scripts/gen_bind.py` 重新生成）开箱即用，支持 `___` 前缀关键字转义（如 `___class` 映射为 `"class"`，同时保留 `raw_name == "___class"`）。
   - 非聚合体、字段别名（`refl::alias<"name">`）、跳过字段（`refl::skip`）、必填标记（`refl::required`）、类型别名（`meta_config<T>::name`）及自定义属性标签（继承 `refl::attr_tag`）均通过非侵入式 `refl::meta_config<T>` 声明。
   - 为私有成员反射预留无宏侵入式扩展口 `refl::reflect_access`（友元 + `static constexpr auto refl_fields()`），并在 C++26 预览后端提供 `refl::allow_private_reflection_v<T>` 显式 opt-in 开关（默认 `false` 遵守 `access_context::current()`）。
+  - **C++20 位域 / 匿名联合体说明**：受限于 C++20 结构化绑定对位域（bitfield）与匿名联合体（anonymous union）成员会在非直接上下文触发硬错误（`[temp.deduct]/8`），包含此类成员的结构体请通过 `template <> inline constexpr bool refl::is_reflect_excluded_v<T> = true;` 显式排除，或使用 `refl::meta_config<T>` 定制字段元数据。
 - **Zero-UB & 极速分发**：
-  - 彻底杜绝假对象地址偏移算术与未对齐强转，使用结构化绑定单次访问与安全指针比较。
-  - 编译器自研 `consteval` 查找表：`refl::static_string_map`（`<= 12` 线性扫描，`> 12` FNV-1a 开放寻址哈希表）与 `refl::static_int_map`（跨度 `<= 256` O(1) 稠密表，否则二分查找）。
-  - `dispatch_by_index_unchecked` 在 `N <= 32` 时采用分治 8 路 `switch`，`N > 32` 时采用编译期函数指针跳表；`dispatch_by_name_with_hint` 支持顺序字段预测快路径。
+  - 彻底杜绝假对象地址偏移算术与未对齐强转，使用编译期联合体与结构化绑定单次访问，彻底消除静默全局构造（Zero-SIOF）与安全指针比较。
+  - 编译器自研 `consteval` 查找表：`refl::static_string_map`（`<= 4` 线性扫描，`> 4` 为 `fmix64(FNV-1a)` 开放寻址哈希表与长度掩码预过滤）与 `refl::static_int_map`（跨度 `< 1024` 且密度达标时为 O(1) 稠密表，否则无分支二分查找）。
+  - `dispatch_by_index_unchecked` 在 `N <= 64` 时采用扁平 `switch`，`N > 64` 时采用二分分治 `switch`；`dispatch_by_name_with_hint` 支持顺序字段预测与末尾回绕快路径。
 - **泛型 `expected`-like 短路协议**：
   - `for_each_field`、`dispatch_by_index`、`dispatch_by_name`、`dispatch_by_name_with_hint` 原生支持返回 `bool` 或任意 `expected<void, E>`（如 `std::expected`、`iguana::expected`、`tl::expected`）并自动短路传播错误，零耦合任何特定错误库。
 - **完整枚举反射**：

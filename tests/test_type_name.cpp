@@ -1,10 +1,22 @@
+#include "refl/type_name.hpp"
+
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+
+#include "refl/refl.hpp"
+
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
-#include <string>
+namespace ns1::ns2 {
 
-#include "refl/meta.hpp"
-#include "refl/type_name.hpp"
+struct Plain {
+  int value;
+};
+
+}  // namespace ns1::ns2
 
 namespace sample_ns::inner {
 
@@ -13,10 +25,22 @@ struct Point {
   int y;
 };
 
+struct Outer {
+  struct Inner {
+    int z;
+  };
+};
+
 template <typename T>
 struct Box {
   T value;
 };
+
+template <refl::fixed_string S>
+struct StrTag {};
+
+template <typename Sig>
+struct OpHolder {};
 
 struct AliasedByConfig {
   int v;
@@ -36,6 +60,14 @@ class AliasedIntrusive {
 
 }  // namespace sample_ns::inner
 
+namespace {
+
+struct AnonType {
+  int a;
+};
+
+}  // namespace
+
 template <>
 struct refl::meta_config<sample_ns::inner::AliasedByConfig> {
   static constexpr std::string_view name = "CustomConfigStruct";
@@ -46,19 +78,67 @@ struct refl::meta_config<sample_ns::inner::AliasedByConfig> {
 TEST_CASE("type_name and short_type_name") {
   static_assert(refl::type_name<int>() == "int");
   static_assert(refl::short_type_name<int>() == "int");
+  static_assert(refl::type_name<const int&>() == "int");
+  static_assert(refl::type_name<volatile int&&>() == "int");
+
   static_assert(refl::type_name<sample_ns::inner::Point>() ==
                 "sample_ns::inner::Point");
   static_assert(refl::short_type_name<sample_ns::inner::Point>() == "Point");
+  static_assert(refl::short_type_name<const sample_ns::inner::Point&>() ==
+                "Point");
+  static_assert(refl::short_type_name<sample_ns::inner::Outer::Inner>() ==
+                "Inner");
+  static_assert(refl::type_name<sample_ns::inner::Outer::Inner>() ==
+                "sample_ns::inner::Outer::Inner");
+
   static_assert(refl::short_type_name<sample_ns::inner::Box<int>>() ==
                 "Box<int>");
-  constexpr auto box_point =
-      refl::short_type_name<sample_ns::inner::Box<sample_ns::inner::Point>>();
-  static_assert(box_point.starts_with("Box<"));
-  static_assert(box_point.ends_with("Point>"));
+  static_assert(
+      refl::short_type_name<sample_ns::inner::Box<sample_ns::inner::Point>>() ==
+      "Box<sample_ns::inner::Point>");
+
+  // Quoted string literals with `>` and `::` inside NTTPs must not split.
+  constexpr auto str_tag_short =
+      refl::short_type_name<sample_ns::inner::StrTag<"a>b::c">>();
+  static_assert(str_tag_short.starts_with("StrTag<"));
+  static_assert(str_tag_short.find("a>b::c") != std::string_view::npos);
+
+  // Compound pointer, member-pointer, array, and function-sig template types.
+  constexpr auto ptr_short = refl::short_type_name<const ns1::ns2::Plain*>();
+  static_assert(ptr_short == refl::type_name<const ns1::ns2::Plain*>());
+  static_assert(ptr_short.starts_with("const ns1::ns2::Plain"));
+  static_assert(ptr_short.ends_with('*'));
+
+  constexpr auto mptr_short = refl::short_type_name<int ns1::ns2::Plain::*>();
+  static_assert(mptr_short == refl::type_name<int ns1::ns2::Plain::*>());
+  static_assert(mptr_short.find("ns1::ns2::Plain::*") !=
+                std::string_view::npos);
+
+  constexpr auto op_short =
+      refl::short_type_name<sample_ns::inner::OpHolder<void()>>();
+  static_assert(op_short.starts_with("OpHolder<void"));
+  static_assert(op_short.ends_with(")>"));
+
+  constexpr auto pair_short = refl::short_type_name<
+      std::pair<ns1::ns2::Plain, sample_ns::inner::Point>>();
+  static_assert(pair_short.starts_with("pair<"));
+  static_assert(pair_short.find("ns1::ns2::Plain") != std::string_view::npos);
+
+  // Anonymous namespace, function-local struct, and lambda types.
+  static_assert(refl::short_type_name<AnonType>() == "AnonType");
+  struct LocalStruct {
+    int v;
+  };
+  static_assert(refl::short_type_name<LocalStruct>() == "LocalStruct");
+  auto lam = [] {};
+  static_assert(!refl::type_name<decltype(lam)>().empty());
+  static_assert(!refl::short_type_name<decltype(lam)>().empty());
 
   CHECK(refl::type_name<sample_ns::inner::Point>() ==
         "sample_ns::inner::Point");
   CHECK(refl::short_type_name<sample_ns::inner::Point>() == "Point");
+  CHECK(refl::short_type_name<AnonType>() == "AnonType");
+  CHECK(refl::short_type_name<LocalStruct>() == "LocalStruct");
 }
 
 TEST_CASE("meta struct_name and custom aliases") {
@@ -72,4 +152,27 @@ TEST_CASE("meta struct_name and custom aliases") {
 
   CHECK(refl::meta<sample_ns::inner::AliasedByConfig>::struct_name() ==
         "CustomConfigStruct");
+}
+
+TEST_CASE("concepts string_like, c_string_type, and container disambiguation") {
+  static_assert(refl::string_like<std::string>);
+  static_assert(refl::string_like<std::wstring>);
+  static_assert(refl::string_like<std::u8string>);
+  static_assert(refl::string_like<std::u16string>);
+  static_assert(refl::string_like<std::u32string>);
+  static_assert(refl::string_like<std::string_view>);
+  static_assert(refl::string_like<std::wstring_view>);
+  static_assert(refl::string_like<std::u8string_view>);
+  static_assert(refl::string_like<std::u16string_view>);
+  static_assert(refl::string_like<std::u32string_view>);
+
+  static_assert(!refl::sequence_container<std::wstring>);
+  static_assert(!refl::sequence_container<std::u8string>);
+  static_assert(!refl::sequence_container<std::u16string>);
+  static_assert(!refl::sequence_container<std::u32string>);
+
+  static_assert(refl::c_string_type<const char*>);
+  static_assert(refl::c_string_type<const wchar_t*>);
+  static_assert(refl::c_string_type<char8_t*>);
+  static_assert(!refl::c_string_type<const int*>);
 }

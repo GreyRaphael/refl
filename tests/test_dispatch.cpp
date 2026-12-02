@@ -1,10 +1,17 @@
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
-#include "doctest.h"
+#include "refl/refl.hpp"
 
+#include <concepts>
+#include <cstddef>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
-#include "refl/meta.hpp"
+#if __has_include(<expected>)
+#  include <expected>
+#endif
+
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest.h"
 
 namespace {
 
@@ -58,8 +65,57 @@ struct Sample {
   std::string c{"hi"};
 };
 
+struct Small1 {
+  int f0{};
+};
+
+struct Small8 {
+  int f0{}, f1{}, f2{}, f3{}, f4{}, f5{}, f6{}, f7{};
+};
+
+struct Small9 {
+  int f0{}, f1{}, f2{}, f3{}, f4{}, f5{}, f6{}, f7{}, f8{};
+};
+
+struct Small32 {
+  int f00{}, f01{}, f02{}, f03{}, f04{}, f05{}, f06{}, f07{};
+  int f08{}, f09{}, f10{}, f11{}, f12{}, f13{}, f14{}, f15{};
+  int f16{}, f17{}, f18{}, f19{}, f20{}, f21{}, f22{}, f23{};
+  int f24{}, f25{}, f26{}, f27{}, f28{}, f29{}, f30{}, f31{};
+};
+
+struct Big33 {
+  int f00{}, f01{}, f02{}, f03{}, f04{}, f05{}, f06{}, f07{};
+  int f08{}, f09{}, f10{}, f11{}, f12{}, f13{}, f14{}, f15{};
+  int f16{}, f17{}, f18{}, f19{}, f20{}, f21{}, f22{}, f23{};
+  int f24{}, f25{}, f26{}, f27{}, f28{}, f29{}, f30{}, f31{};
+  int f32{};
+};
+
+struct Big40 {
+  int f00{}, f01{}, f02{}, f03{}, f04{}, f05{}, f06{}, f07{}, f08{}, f09{};
+  int f10{}, f11{}, f12{}, f13{}, f14{}, f15{}, f16{}, f17{}, f18{}, f19{};
+  int f20{}, f21{}, f22{}, f23{}, f24{}, f25{}, f26{}, f27{}, f28{}, f29{};
+  int f30{}, f31{}, f32{}, f33{}, f34{}, f35{}, f36{}, f37{}, f38{}, f39{};
+};
+
+struct Big64 {
+  int f00{}, f01{}, f02{}, f03{}, f04{}, f05{}, f06{}, f07{};
+  int f08{}, f09{}, f10{}, f11{}, f12{}, f13{}, f14{}, f15{};
+  int f16{}, f17{}, f18{}, f19{}, f20{}, f21{}, f22{}, f23{};
+  int f24{}, f25{}, f26{}, f27{}, f28{}, f29{}, f30{}, f31{};
+  int f32{}, f33{}, f34{}, f35{}, f36{}, f37{}, f38{}, f39{};
+  int f40{}, f41{}, f42{}, f43{}, f44{}, f45{}, f46{}, f47{};
+  int f48{}, f49{}, f50{}, f51{}, f52{}, f53{}, f54{}, f55{};
+  int f56{}, f57{}, f58{}, f59{}, f60{}, f61{}, f62{}, f63{};
+};
+
 struct NonGenericExpVisitor {
   mini_expected<void, int> operator()(int&) const { return {}; }
+};
+
+struct NonGenericBoolMetaVisitor {
+  bool operator()(int) const { return false; }
 };
 
 }  // namespace
@@ -67,7 +123,6 @@ struct NonGenericExpVisitor {
 TEST_CASE("for_each_field supports all visitor signatures and short-circuiting") {
   Sample s{10, 20.5, "ok"};
 
-  // 1. (field&)
   double sum = 0.0;
   refl::for_each_field(s, [&](const auto& f) {
     if constexpr (std::is_arithmetic_v<std::remove_cvref_t<decltype(f)>>) {
@@ -76,22 +131,35 @@ TEST_CASE("for_each_field supports all visitor signatures and short-circuiting")
   });
   CHECK(sum == doctest::Approx(30.5));
 
-  // 2. (field&, string_view)
-  std::string names;
-  refl::for_each_field(s, [&](auto&, std::string_view n) {
-    names.append(n).push_back(',');
+  // Const lvalue and rvalue for_each_field
+  const Sample& cs = s;
+  std::string const_names;
+  refl::for_each_field(cs, [&](const auto&, std::string_view n) {
+    const_names.append(n).push_back(',');
   });
-  CHECK(names == "a,b,c,");
+  CHECK(const_names == "a,b,c,");
 
-  // 3. (field&, string_view, size_t)
-  size_t idx_sum = 0;
-  refl::for_each_field(s, [&](auto&, std::string_view, size_t i) {
+  std::string rval_names;
+  refl::for_each_field(Sample{1, 2.0, "rv"}, [&](auto&, std::string_view n) {
+    rval_names.append(n).push_back(',');
+  });
+  CHECK(rval_names == "a,b,c,");
+
+  std::size_t idx_sum = 0;
+  refl::for_each_field(s, [&](auto&, std::string_view, std::size_t i) {
     idx_sum += i;
   });
   CHECK(idx_sum == 3);
 
-  // 4. (field&, field_info) + bool short-circuit
-  size_t visited = 0;
+  // bool short-circuit: stop at index 0, stop at index 1, and complete true
+  std::size_t stop0 = 0;
+  CHECK(!refl::for_each_field(s, [&](auto&, auto) -> bool {
+    ++stop0;
+    return false;
+  }));
+  CHECK(stop0 == 1);
+
+  std::size_t visited = 0;
   bool done = refl::for_each_field(s, [&](auto&, auto info) -> bool {
     ++visited;
     return decltype(info)::index < 1;
@@ -99,8 +167,15 @@ TEST_CASE("for_each_field supports all visitor signatures and short-circuiting")
   CHECK(!done);
   CHECK(visited == 2);
 
-  // 5. expected<void, E> short-circuit
-  size_t exp_visited = 0;
+  std::size_t all_visited = 0;
+  CHECK(refl::for_each_field(s, [&](auto&, auto) -> bool {
+    ++all_visited;
+    return true;
+  }));
+  CHECK(all_visited == 3);
+
+  // expected<void, E> short-circuit & full success
+  std::size_t exp_visited = 0;
   auto exp_res = refl::for_each_field(
       s, [&](auto&, auto info) -> mini_expected<void, int> {
         ++exp_visited;
@@ -112,10 +187,19 @@ TEST_CASE("for_each_field supports all visitor signatures and short-circuiting")
   CHECK(!exp_res);
   CHECK(exp_res.error() == 404);
   CHECK(exp_visited == 2);
+
+  std::size_t exp_all = 0;
+  auto exp_ok =
+      refl::for_each_field(s, [&](auto&, auto) -> mini_expected<void, int> {
+        ++exp_all;
+        return {};
+      });
+  CHECK(bool(exp_ok));
+  CHECK(exp_all == 3);
 }
 
-TEST_CASE("for_each_meta works without object instance") {
-  size_t count = 0;
+TEST_CASE("for_each_meta works with non-empty and empty structs") {
+  std::size_t count = 0;
   std::string joined;
   refl::for_each_meta<Sample>([&](auto info) {
     ++count;
@@ -124,18 +208,25 @@ TEST_CASE("for_each_meta works without object instance") {
   CHECK(count == 3);
   CHECK(joined == "a:b:c:");
 
-  size_t stopped_at = 0;
+  std::size_t stopped_at = 0;
   bool all = refl::for_each_meta<Sample>([&](auto info) -> bool {
     stopped_at = decltype(info)::index;
     return decltype(info)::index == 0;
   });
   CHECK(!all);
   CHECK(stopped_at == 1);
+
+  CHECK(refl::for_each_meta<Sample>([](auto) -> bool { return true; }));
+
+  // Empty struct for_each_meta with explicit DefaultRet = bool & non-generic bool
+  CHECK(refl::for_each_meta<Empty, bool>([](auto) { return false; }));
+  CHECK(refl::for_each_meta<Empty>(NonGenericBoolMetaVisitor{}));
+  refl::for_each_meta<Empty>([](auto f) { f.not_there(); });
 }
 
-TEST_CASE("dispatch_by_index, dispatch_by_name, and hint fast path") {
+TEST_CASE("dispatch_by_index, dispatch_by_name, bool propagation and hint") {
   Sample s{};
-  size_t hint = 0;
+  std::size_t hint = 0;
 
   auto r1 = refl::dispatch_by_name_with_hint(
       s, "a", hint, [](auto& f, auto) -> mini_expected<void, int> {
@@ -161,7 +252,7 @@ TEST_CASE("dispatch_by_index, dispatch_by_name, and hint fast path") {
   CHECK(hint == 2);
   CHECK(s.b == doctest::Approx(9.5));
 
-  // Hint mismatch falls back to name_map cleanly
+  // Last field wraps hint back to 0 (count - 1 -> 0).
   hint = 0;
   auto r3 = refl::dispatch_by_name_with_hint(
       s, "c", hint, [](auto&, auto) -> mini_expected<void, int> {
@@ -169,6 +260,30 @@ TEST_CASE("dispatch_by_index, dispatch_by_name, and hint fast path") {
       });
   CHECK(!r3);
   CHECK(r3.error() == 777);
+  CHECK(hint == 0);
+
+  // Out-of-range hint recovers and missing key preserves hint.
+  hint = 999;
+  CHECK(refl::dispatch_by_name_with_hint(s, "b", hint, [](auto&) {}));
+  CHECK(hint == 2);
+  CHECK(!refl::dispatch_by_name_with_hint(s, "missing", hint, [](auto&) {}));
+  CHECK(hint == 2);
+  CHECK(refl::dispatch_by_name_with_hint(s, "c", hint, [](auto&) {}));
+  CHECK(hint == 0);
+
+  // bool-returning visitor propagates false/true across dispatch_by_*.
+  CHECK(!refl::dispatch_by_index(s, 0, [](auto&) -> bool { return false; }));
+  CHECK(refl::dispatch_by_index(s, 0, [](auto&) -> bool { return true; }));
+  CHECK(!refl::dispatch_by_name(s, "b", [](auto&) -> bool { return false; }));
+  CHECK(refl::dispatch_by_name(s, "b", [](auto&) -> bool { return true; }));
+  CHECK(!refl::dispatch_by_name_with_hint(
+      s, "a", hint, [](auto&) -> bool { return false; }));
+  CHECK(refl::dispatch_by_name_with_hint(
+      s, "a", hint, [](auto&) -> bool { return true; }));
+
+  // Heterogeneous return visitor works through outer dispatch_by_* wrappers.
+  CHECK(refl::dispatch_by_name(s, "a", [](auto& f) { return f; }));
+  CHECK(refl::dispatch_by_index(s, 1, [](auto& f) { return f; }));
 
   auto r4 = refl::dispatch_by_name(
       s, "missing",
@@ -181,20 +296,104 @@ TEST_CASE("dispatch_by_index, dispatch_by_name, and hint fast path") {
   REQUIRE(r5);
   CHECK(*r5 == false);
 
-  CHECK(refl::dispatch_by_index(s, 0, [](auto& f) {
+  // Const object dispatch and dispatch_by_index_unchecked.
+  const Sample& cs = s;
+  int read_a = 0;
+  refl::dispatch_by_index_unchecked(cs, 0, [&](const auto& f) {
     if constexpr (std::same_as<std::remove_cvref_t<decltype(f)>, int>) {
-      f = 123;
+      read_a = f;
     }
-  }));
-  CHECK(s.a == 123);
+  });
+  CHECK(read_a == 77);
 }
 
-TEST_CASE("empty struct dispatch and generic visitor safety") {
+TEST_CASE("dispatch_by_index_unchecked across N=1,8,9,32,33,40,64 with const & expected") {
+  Small1 s1{};
+  refl::dispatch_by_index_unchecked(s1, 0, [](auto& f) { f = 11; });
+  CHECK(s1.f0 == 11);
+
+  Small8 s8{};
+  refl::dispatch_by_index_unchecked(s8, 7, [](auto& f) { f = 88; });
+  CHECK(s8.f7 == 88);
+
+  Small9 s9{};
+  refl::dispatch_by_index_unchecked(s9, 8, [](auto& f) { f = 99; });
+  CHECK(s9.f8 == 99);
+
+  Small32 s32{};
+  refl::dispatch_by_index_unchecked(s32, 31, [](auto& f) { f = 320; });
+  CHECK(s32.f31 == 320);
+
+  Big33 b33{};
+  b33.f32 = 330;
+  CHECK(refl::dispatch_by_index_unchecked(b33, 32, [](auto& f) -> bool {
+    f += 5;
+    return f == 335;
+  }));
+  CHECK(b33.f32 == 335);
+  CHECK(!refl::dispatch_by_index(b33, 32, [](auto&) -> bool { return false; }));
+
+  const Big33& cb33 = b33;
+  auto exp33 = refl::dispatch_by_index_unchecked(
+      cb33, 32, [](const auto& f) -> mini_expected<void, int> {
+        if (f != 335) {
+          return mini_unexpected<int>{99};
+        }
+        return {};
+      });
+  CHECK(bool(exp33));
+
+  Big40 b40{};
+  refl::dispatch_by_index_unchecked(b40, 39, [](auto& f) { f = 400; });
+  CHECK(b40.f39 == 400);
+  const Big40& cb40 = b40;
+  auto exp40 = refl::dispatch_by_index_unchecked(
+      cb40, 39, [](const auto& f) -> mini_expected<void, int> {
+        if (f != 400) {
+          return mini_unexpected<int>{40};
+        }
+        return {};
+      });
+  CHECK(bool(exp40));
+
+  Big64 b64{};
+  for (std::size_t i = 0; i < 64; ++i) {
+    refl::dispatch_by_index_unchecked(
+        b64, i, [i](auto& f) { f = static_cast<int>(i + 1); });
+  }
+  CHECK(b64.f00 == 1);
+  CHECK(b64.f63 == 64);
+
+  auto exp64 = refl::dispatch_by_index(
+      b64, 63, [](auto&, auto info) -> mini_expected<void, int> {
+        if (decltype(info)::index == 63) {
+          return mini_unexpected<int>{640};
+        }
+        return {};
+      });
+  CHECK(!exp64);
+  CHECK(exp64.error() == 640);
+}
+
+TEST_CASE("empty struct dispatch and generic/variadic visitor safety") {
   Empty e{};
+  // Variadic lambda invocable with 0 args must STILL be called 0 times!
+  std::size_t variadic_calls = 0;
+  refl::for_each_field(e, [&](auto&...) { ++variadic_calls; });
+  CHECK(variadic_calls == 0);
+
   // Generic lambda touching nonexistent field must NOT be instantiated for Empty
   CHECK(!refl::dispatch_by_name(e, "x", [](auto& f) { f.not_there(); }));
   CHECK(!refl::dispatch_by_index(e, 0, [](auto& f) { f.not_there(); }));
+  std::size_t hint = 0;
+  CHECK(!refl::dispatch_by_name_with_hint(
+      e, "x", hint, [](auto& f) { f.not_there(); }));
   refl::for_each_field(e, [](auto& f) { f.not_there(); });
+
+  auto f_bool =
+      refl::for_each_field<bool>(e, [](auto& f) -> bool { return f.ok(); });
+  static_assert(std::same_as<decltype(f_bool), bool>);
+  CHECK(f_bool);
 
   NonGenericExpVisitor ngv;
   auto ngr = refl::dispatch_by_name(e, "x", ngv);
@@ -214,4 +413,56 @@ TEST_CASE("empty struct dispatch and generic visitor safety") {
   static_assert(std::same_as<decltype(expl), mini_expected<bool, int>>);
   REQUIRE(expl);
   CHECK(*expl == false);
+
+  auto exp_idx = refl::dispatch_by_index<mini_expected<void, int>>(
+      e, 0, [](auto& f, auto) -> mini_expected<void, int> {
+        f.not_there();
+        return {};
+      });
+  static_assert(std::same_as<decltype(exp_idx), mini_expected<bool, int>>);
+  REQUIRE(exp_idx);
+  CHECK(*exp_idx == false);
 }
+
+#if defined(__cpp_lib_expected) && __cpp_lib_expected >= 202202L
+TEST_CASE("C++23 std::expected<void, E> integration") {
+  Sample s{1, 2.0, "std"};
+  auto ok = refl::for_each_field(
+      s, [](auto&, auto info) -> std::expected<void, std::string> {
+        if (decltype(info)::index == 1) {
+          return std::unexpected<std::string>("bad_field");
+        }
+        return {};
+      });
+  CHECK(!ok);
+  CHECK(ok.error() == "bad_field");
+
+  auto disp_ok = refl::dispatch_by_name(
+      s, "a", [](auto& f) -> std::expected<void, int> {
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(f)>, int>) {
+          f = 99;
+        }
+        return {};
+      });
+  static_assert(std::same_as<decltype(disp_ok), std::expected<bool, int>>);
+  REQUIRE(disp_ok.has_value());
+  CHECK(*disp_ok == true);
+  CHECK(s.a == 99);
+
+  auto disp_miss = refl::dispatch_by_name(
+      s, "none", [](auto&) -> std::expected<void, int> { return {}; });
+  REQUIRE(disp_miss.has_value());
+  CHECK(*disp_miss == false);
+
+  Empty e{};
+  auto empty_std_exp = refl::dispatch_by_name<std::expected<void, int>>(
+      e, "x", [](auto& f) -> std::expected<void, int> {
+        f.not_there();
+        return {};
+      });
+  static_assert(
+      std::same_as<decltype(empty_std_exp), std::expected<bool, int>>);
+  REQUIRE(empty_std_exp.has_value());
+  CHECK(*empty_std_exp == false);
+}
+#endif
