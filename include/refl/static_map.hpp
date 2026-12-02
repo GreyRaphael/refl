@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <tuple>
@@ -10,43 +12,138 @@
 
 #include "refl/config.hpp"
 
+#if REFL_COMPILER_MSVC
+#  define REFL_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
+#else
+#  define REFL_NO_UNIQUE_ADDRESS [[no_unique_address]]
+#endif
+
 namespace refl {
 
-[[nodiscard]] constexpr uint64_t fnv1a_64(std::string_view sv) noexcept {
-  uint64_t hash = 14695981039346656037ULL;
+[[nodiscard]] constexpr std::uint64_t fnv1a_64(std::string_view sv) noexcept {
+  std::uint64_t hash = 14695981039346656037ULL;
   for (char c : sv) {
     const auto ch = static_cast<unsigned char>(c);
-    hash ^= static_cast<uint64_t>(ch);
+    hash ^= static_cast<std::uint64_t>(ch);
     hash *= 1099511628211ULL;
   }
   return hash;
 }
 
-[[nodiscard]] consteval size_t next_pow2(size_t n) noexcept {
-  size_t p = 1;
+[[nodiscard]] consteval std::size_t next_pow2(std::size_t n) noexcept {
+  std::size_t p = 1;
   while (p < n) {
     p <<= 1;
   }
   return p;
 }
 
+namespace detail {
+
+struct empty_map_storage {};
+
+[[nodiscard]] constexpr std::uint64_t fmix64(std::uint64_t k) noexcept {
+  k ^= k >> 33;
+  k *= 0xff51afd7ed558ccdULL;
+  k ^= k >> 33;
+  k *= 0xc4ceb9fe1a85ec53ULL;
+  k ^= k >> 33;
+  return k;
+}
+
+[[nodiscard]] constexpr std::uint64_t hash_string_key(
+    std::string_view sv) noexcept {
+  return fmix64(fnv1a_64(sv));
+}
+
+[[nodiscard]] REFL_FORCE_INLINE constexpr bool sv_eq_same_len(
+    const char* a, const char* b, std::size_t len) noexcept {
+  if (std::is_constant_evaluated()) {
+    for (std::size_t i = 0; i < len; ++i) {
+      if (a[i] != b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (len <= 8) {
+    if (len >= 4) {
+      std::uint32_t a0 = 0;
+      std::uint32_t b0 = 0;
+      std::uint32_t a1 = 0;
+      std::uint32_t b1 = 0;
+      std::memcpy(&a0, a, 4);
+      std::memcpy(&b0, b, 4);
+      std::memcpy(&a1, a + len - 4, 4);
+      std::memcpy(&b1, b + len - 4, 4);
+      return ((a0 ^ b0) | (a1 ^ b1)) == 0;
+    }
+    if (len >= 2) {
+      std::uint16_t a0 = 0;
+      std::uint16_t b0 = 0;
+      std::memcpy(&a0, a, 2);
+      std::memcpy(&b0, b, 2);
+      return a0 == b0 && a[len - 1] == b[len - 1];
+    }
+    return len == 0 || a[0] == b[0];
+  }
+  if (len <= 16) {
+    std::uint64_t a0 = 0;
+    std::uint64_t b0 = 0;
+    std::uint64_t a1 = 0;
+    std::uint64_t b1 = 0;
+    std::memcpy(&a0, a, 8);
+    std::memcpy(&b0, b, 8);
+    std::memcpy(&a1, a + len - 8, 8);
+    std::memcpy(&b1, b + len - 8, 8);
+    return ((a0 ^ b0) | (a1 ^ b1)) == 0;
+  }
+  return std::char_traits<char>::compare(a, b, len) == 0;
+}
+
+template <bool Wide>
+struct string_hash_slot;
+
+template <>
+struct string_hash_slot<false> {
+  using index_t = std::uint16_t;
+  using len_t = std::uint16_t;
+  static constexpr index_t empty_idx = 0xFFFFu;
+  std::uint32_t hash_tag{0};
+  std::uint16_t len{0};
+  std::uint16_t entry_idx{empty_idx};
+};
+
+template <>
+struct string_hash_slot<true> {
+  using index_t = std::uint32_t;
+  using len_t = std::uint32_t;
+  static constexpr index_t empty_idx = 0xFFFFFFFFu;
+  std::uint32_t hash_tag{0};
+  std::uint32_t len{0};
+  std::uint32_t entry_idx{empty_idx};
+};
+
+}  // namespace detail
+
 struct string_map_entry {
   std::string_view key{};
-  size_t value{0};
+  std::size_t value{0};
   constexpr bool operator==(const string_map_entry&) const noexcept = default;
 };
 
-template <size_t N>
+template <std::size_t N>
 class static_string_map {
  public:
-  static constexpr size_t linear_threshold = 12;
+  static constexpr std::size_t linear_threshold = 4;
   static constexpr bool use_hash = (N > linear_threshold);
-  static constexpr size_t table_cap = use_hash ? next_pow2(N * 2) : 1;
-  static constexpr uint32_t empty_slot = 0xFFFFFFFFu;
+  static constexpr std::size_t table_cap = use_hash ? next_pow2(N * 2) : 1;
+  static constexpr bool use_wide_slot = (N > 65534);
+  using slot_t = detail::string_hash_slot<use_wide_slot>;
 
   consteval explicit static_string_map(
       const std::array<std::string_view, N>& keys) {
-    for (size_t i = 0; i < N; ++i) {
+    for (std::size_t i = 0; i < N; ++i) {
       entries_[i] = string_map_entry{keys[i], i};
     }
     init_lookup();
@@ -58,41 +155,79 @@ class static_string_map {
     init_lookup();
   }
 
-  [[nodiscard]] constexpr std::optional<size_t> find(
+  [[nodiscard]] REFL_FORCE_INLINE constexpr std::optional<std::size_t> find(
       std::string_view key) const noexcept {
+    const std::size_t klen = key.size();
+    if (klen < min_len_ || klen > max_len_) {
+      return std::nullopt;
+    }
+    if (klen < 64 && ((len_mask_ >> klen) & std::uint64_t{1}) == 0) {
+      return std::nullopt;
+    }
     if constexpr (!use_hash) {
-      for (size_t i = 0; i < N; ++i) {
-        if (entries_[i].key.size() == key.size() && entries_[i].key == key) {
+      for (std::size_t i = 0; i < N; ++i) {
+        if (entries_[i].key.size() == klen &&
+            detail::sv_eq_same_len(entries_[i].key.data(), key.data(), klen)) {
           return entries_[i].value;
         }
       }
       return std::nullopt;
     }
     else {
-      const size_t mask = table_cap - 1;
-      size_t idx = static_cast<size_t>(fnv1a_64(key)) & mask;
+      const std::uint64_t h = detail::hash_string_key(key);
+      const std::uint32_t tag = static_cast<std::uint32_t>(h >> 32);
+      const std::size_t mask = table_cap - 1;
+      std::size_t idx = static_cast<std::size_t>(h) & mask;
       while (true) {
-        const uint32_t entry_idx = slots_[idx];
-        if (entry_idx == empty_slot) {
+        const slot_t s = slots_[idx];
+        if (s.entry_idx == slot_t::empty_idx) {
           return std::nullopt;
         }
-        const auto& e = entries_[entry_idx];
-        if (e.key.size() == key.size() && e.key == key) {
-          return e.value;
+        if (s.hash_tag == tag && static_cast<std::size_t>(s.len) == klen) {
+          const auto& e = entries_[s.entry_idx];
+          if (detail::sv_eq_same_len(e.key.data(), key.data(), klen)) {
+            return e.value;
+          }
         }
         idx = (idx + 1) & mask;
       }
     }
   }
 
-  [[nodiscard]] constexpr size_t size() const noexcept { return N; }
+  [[nodiscard]] constexpr std::size_t size() const noexcept { return N; }
   [[nodiscard]] constexpr bool empty() const noexcept { return false; }
 
  private:
   consteval void init_lookup() {
+    for (std::size_t i = 0; i < N; ++i) {
+      const std::size_t len = entries_[i].key.size();
+      if (len < min_len_) {
+        min_len_ = len;
+      }
+      if (len > max_len_) {
+        max_len_ = len;
+      }
+      if (len < 64) {
+        len_mask_ |= (std::uint64_t{1} << len);
+      }
+      if constexpr (!use_wide_slot) {
+        if (len > static_cast<std::size_t>(
+                      std::numeric_limits<std::uint16_t>::max())) {
+          ::refl::detail::consteval_fail(
+              "key length exceeds static_string_map 16-bit slot limit");
+        }
+      }
+      else {
+        if (len > static_cast<std::size_t>(
+                      std::numeric_limits<std::uint32_t>::max())) {
+          ::refl::detail::consteval_fail(
+              "key length exceeds static_string_map 32-bit slot limit");
+        }
+      }
+    }
     if constexpr (!use_hash) {
-      for (size_t i = 0; i < N; ++i) {
-        for (size_t j = i + 1; j < N; ++j) {
+      for (std::size_t i = 0; i < N; ++i) {
+        for (std::size_t j = i + 1; j < N; ++j) {
           if (entries_[i].key == entries_[j].key) {
             ::refl::detail::consteval_fail("duplicate key in static_string_map");
           }
@@ -100,23 +235,34 @@ class static_string_map {
       }
     }
     else {
-      slots_.fill(empty_slot);
-      const size_t mask = table_cap - 1;
-      for (size_t i = 0; i < N; ++i) {
-        size_t idx = static_cast<size_t>(fnv1a_64(entries_[i].key)) & mask;
-        while (slots_[idx] != empty_slot) {
-          if (entries_[slots_[idx]].key == entries_[i].key) {
+      slots_.fill(slot_t{});
+      const std::size_t mask = table_cap - 1;
+      for (std::size_t i = 0; i < N; ++i) {
+        const std::uint64_t h = detail::hash_string_key(entries_[i].key);
+        const std::uint32_t tag = static_cast<std::uint32_t>(h >> 32);
+        std::size_t idx = static_cast<std::size_t>(h) & mask;
+        while (slots_[idx].entry_idx != slot_t::empty_idx) {
+          if (entries_[slots_[idx].entry_idx].key == entries_[i].key) {
             ::refl::detail::consteval_fail("duplicate key in static_string_map");
           }
           idx = (idx + 1) & mask;
         }
-        slots_[idx] = static_cast<uint32_t>(i);
+        slots_[idx] = slot_t{
+            tag,
+            static_cast<typename slot_t::len_t>(entries_[i].key.size()),
+            static_cast<typename slot_t::index_t>(i)};
       }
     }
   }
 
+  std::uint64_t len_mask_{0};
+  std::size_t min_len_{~std::size_t{0}};
+  std::size_t max_len_{0};
   std::array<string_map_entry, N> entries_{};
-  std::array<uint32_t, table_cap> slots_{};
+  REFL_NO_UNIQUE_ADDRESS
+  std::conditional_t<use_hash, std::array<slot_t, table_cap>,
+                     detail::empty_map_storage>
+      slots_{};
 };
 
 template <>
@@ -130,144 +276,262 @@ class static_string_map<0> {
   consteval explicit static_string_map(
       const std::array<string_map_entry, 0>&) noexcept {}
 
-  [[nodiscard]] constexpr std::optional<size_t> find(
+  [[nodiscard]] REFL_FORCE_INLINE constexpr std::optional<std::size_t> find(
       std::string_view) const noexcept {
     return std::nullopt;
   }
 
-  [[nodiscard]] constexpr size_t size() const noexcept { return 0; }
+  [[nodiscard]] constexpr std::size_t size() const noexcept { return 0; }
   [[nodiscard]] constexpr bool empty() const noexcept { return true; }
 };
 
 template <typename KeyT>
 struct int_map_entry {
   KeyT key{};
-  size_t value{0};
+  std::size_t value{0};
   constexpr bool operator==(const int_map_entry&) const noexcept = default;
 };
 
 namespace detail {
 
 template <typename KeyT>
-constexpr uint64_t key_to_ordered_u64(KeyT k) noexcept {
+constexpr std::uint64_t key_to_ordered_u64(KeyT k) noexcept {
   if constexpr (std::is_enum_v<KeyT>) {
     return key_to_ordered_u64(static_cast<std::underlying_type_t<KeyT>>(k));
   }
   else if constexpr (std::is_signed_v<KeyT>) {
-    const uint64_t bits = static_cast<uint64_t>(static_cast<int64_t>(k));
-    return bits ^ (uint64_t{1} << 63);
+    const std::uint64_t bits =
+        static_cast<std::uint64_t>(static_cast<std::int64_t>(k));
+    return bits ^ (std::uint64_t{1} << 63);
   }
   else {
-    return static_cast<uint64_t>(k);
+    return static_cast<std::uint64_t>(k);
   }
 }
 
-template <typename KeyT, size_t N>
-consteval size_t compute_dense_size(
+template <typename KeyT>
+consteval void sift_down_int_entries(int_map_entry<KeyT>* arr,
+                                     std::size_t start,
+                                     std::size_t count) noexcept {
+  std::size_t root = start;
+  while (root * 2 + 1 < count) {
+    std::size_t child = root * 2 + 1;
+    std::size_t swap_idx = root;
+    if (key_to_ordered_u64(arr[swap_idx].key) <
+        key_to_ordered_u64(arr[child].key)) {
+      swap_idx = child;
+    }
+    if (child + 1 < count && key_to_ordered_u64(arr[swap_idx].key) <
+                                 key_to_ordered_u64(arr[child + 1].key)) {
+      swap_idx = child + 1;
+    }
+    if (swap_idx == root) {
+      return;
+    }
+    auto tmp = arr[root];
+    arr[root] = arr[swap_idx];
+    arr[swap_idx] = tmp;
+    root = swap_idx;
+  }
+}
+
+template <typename KeyT, std::size_t N>
+consteval void heapsort_int_entries(
+    std::array<int_map_entry<KeyT>, N>& entries) noexcept {
+  if constexpr (N <= 1) {
+    return;
+  }
+  for (std::size_t i = N / 2; i > 0; --i) {
+    sift_down_int_entries(entries.data(), i - 1, N);
+  }
+  for (std::size_t end = N - 1; end > 0; --end) {
+    auto tmp = entries[0];
+    entries[0] = entries[end];
+    entries[end] = tmp;
+    sift_down_int_entries(entries.data(), 0, end);
+  }
+}
+
+template <typename KeyT, std::size_t N>
+consteval std::size_t compute_max_value(
+    const std::array<int_map_entry<KeyT>, N>& entries) noexcept {
+  std::size_t mx = 0;
+  for (std::size_t i = 0; i < N; ++i) {
+    if (entries[i].value > mx) {
+      mx = entries[i].value;
+    }
+  }
+  return mx;
+}
+
+template <typename KeyT, std::size_t N>
+consteval std::size_t compute_dense_size(
     const std::array<int_map_entry<KeyT>, N>& entries) noexcept {
   if constexpr (N == 0) {
     return 0;
   }
   else {
-    uint64_t min_ord = key_to_ordered_u64(entries[0].key);
-    uint64_t max_ord = min_ord;
-    for (size_t i = 1; i < N; ++i) {
-      const uint64_t ord = key_to_ordered_u64(entries[i].key);
+    if (compute_max_value(entries) ==
+        std::numeric_limits<std::size_t>::max()) {
+      return 0;
+    }
+    std::uint64_t min_ord = key_to_ordered_u64(entries[0].key);
+    std::uint64_t max_ord = min_ord;
+    for (std::size_t i = 1; i < N; ++i) {
+      const std::uint64_t ord = key_to_ordered_u64(entries[i].key);
       if (ord < min_ord) min_ord = ord;
       if (ord > max_ord) max_ord = ord;
     }
-    const uint64_t span = max_ord - min_ord;
-    if (span <= 256) {
-      return static_cast<size_t>(span + 1);
+    const std::uint64_t span = max_ord - min_ord;
+    if (span < 1024 &&
+        static_cast<std::uint64_t>(N) * 4 >= span + 1) {
+      return static_cast<std::size_t>(span + 1);
     }
     return 0;
   }
 }
 
+template <std::size_t MaxVal>
+consteval auto select_slot_type() noexcept {
+  if constexpr (MaxVal < std::numeric_limits<std::uint8_t>::max()) {
+    return std::type_identity<std::uint8_t>{};
+  }
+  else if constexpr (MaxVal < std::numeric_limits<std::uint16_t>::max()) {
+    return std::type_identity<std::uint16_t>{};
+  }
+  else if constexpr (MaxVal < std::numeric_limits<std::uint32_t>::max()) {
+    return std::type_identity<std::uint32_t>{};
+  }
+  else {
+    return std::type_identity<std::size_t>{};
+  }
+}
+
+template <typename KeyT>
+struct int_storage_key_type {
+  using type = KeyT;
+};
+
+template <typename KeyT>
+  requires std::is_enum_v<KeyT>
+struct int_storage_key_type<KeyT> {
+  using type = std::underlying_type_t<KeyT>;
+};
+
+template <typename KeyT>
+using int_storage_key_t = typename int_storage_key_type<KeyT>::type;
+
+template <typename KeyT>
+constexpr int_storage_key_t<KeyT> to_storage_key(KeyT k) noexcept {
+  return static_cast<int_storage_key_t<KeyT>>(k);
+}
+
+template <typename KeyT>
+constexpr std::uint64_t storage_key_diff_u64(
+    int_storage_key_t<KeyT> hi, int_storage_key_t<KeyT> lo) noexcept {
+  if constexpr (std::is_signed_v<int_storage_key_t<KeyT>>) {
+    return static_cast<std::uint64_t>(static_cast<std::int64_t>(hi)) -
+           static_cast<std::uint64_t>(static_cast<std::int64_t>(lo));
+  }
+  else {
+    return static_cast<std::uint64_t>(hi) - static_cast<std::uint64_t>(lo);
+  }
+}
+
 }  // namespace detail
 
-template <typename KeyT, size_t N, size_t DenseSize>
+template <typename KeyT, std::size_t N, std::size_t DenseSize,
+          typename SlotT = std::uint32_t>
 class static_int_map {
  public:
   static constexpr bool is_dense = (DenseSize > 0);
-  static constexpr uint32_t empty_slot = 0xFFFFFFFFu;
+  static constexpr SlotT empty_slot = std::numeric_limits<SlotT>::max();
+  using storage_key_t = detail::int_storage_key_t<KeyT>;
 
   consteval explicit static_int_map(
       std::array<int_map_entry<KeyT>, N> entries) {
-    // Insertion sort by ordered key value (guaranteed constexpr & duplicate
-    // check).
-    for (size_t i = 1; i < N; ++i) {
-      auto cur = entries[i];
-      size_t j = i;
-      while (j > 0 && detail::key_to_ordered_u64(entries[j - 1].key) >
-                          detail::key_to_ordered_u64(cur.key)) {
-        entries[j] = entries[j - 1];
-        --j;
-      }
-      entries[j] = cur;
-    }
-    for (size_t i = 1; i < N; ++i) {
+    detail::heapsort_int_entries(entries);
+    for (std::size_t i = 1; i < N; ++i) {
       if (entries[i - 1].key == entries[i].key) {
         ::refl::detail::consteval_fail("duplicate key in static_int_map");
       }
     }
-    entries_ = entries;
-    min_ord_ = detail::key_to_ordered_u64(entries_[0].key);
-    max_ord_ = detail::key_to_ordered_u64(entries_[N - 1].key);
+    min_key_ = detail::to_storage_key(entries[0].key);
+    max_key_ = detail::to_storage_key(entries[N - 1].key);
     if constexpr (is_dense) {
       dense_table_.fill(empty_slot);
-      for (size_t i = 0; i < N; ++i) {
-        const size_t offset = static_cast<size_t>(
-            detail::key_to_ordered_u64(entries_[i].key) - min_ord_);
-        dense_table_[offset] = static_cast<uint32_t>(entries_[i].value);
+      for (std::size_t i = 0; i < N; ++i) {
+        if (entries[i].value >= static_cast<std::size_t>(empty_slot)) {
+          ::refl::detail::consteval_fail(
+              "value overflows dense slot type in static_int_map");
+        }
+        const std::size_t offset = static_cast<std::size_t>(
+            detail::storage_key_diff_u64<KeyT>(
+                detail::to_storage_key(entries[i].key), min_key_));
+        dense_table_[offset] = static_cast<SlotT>(entries[i].value);
+      }
+    }
+    else {
+      for (std::size_t i = 0; i < N; ++i) {
+        sparse_keys_[i] = detail::to_storage_key(entries[i].key);
+        sparse_values_[i] = static_cast<SlotT>(entries[i].value);
       }
     }
   }
 
-  [[nodiscard]] constexpr std::optional<size_t> find(KeyT key) const noexcept {
-    const uint64_t ord = detail::key_to_ordered_u64(key);
-    if (ord < min_ord_ || ord > max_ord_) {
+  [[nodiscard]] REFL_FORCE_INLINE constexpr std::optional<std::size_t> find(
+      KeyT key) const noexcept {
+    const storage_key_t k = detail::to_storage_key(key);
+    if (k < min_key_ || k > max_key_) {
       return std::nullopt;
     }
     if constexpr (is_dense) {
-      const uint32_t v = dense_table_[static_cast<size_t>(ord - min_ord_)];
+      const std::size_t offset = static_cast<std::size_t>(
+          detail::storage_key_diff_u64<KeyT>(k, min_key_));
+      const SlotT v = dense_table_[offset];
       if (v == empty_slot) {
         return std::nullopt;
       }
-      return static_cast<size_t>(v);
+      return static_cast<std::size_t>(v);
     }
     else {
-      size_t lo = 0;
-      size_t hi = N;
-      while (lo < hi) {
-        const size_t mid = lo + (hi - lo) / 2;
-        const uint64_t mid_ord = detail::key_to_ordered_u64(entries_[mid].key);
-        if (mid_ord < ord) {
-          lo = mid + 1;
-        }
-        else {
-          hi = mid;
-        }
+      const storage_key_t* base = sparse_keys_.data();
+      std::size_t len = N;
+      while (len > 1) {
+        const std::size_t half = len >> 1;
+        base = (base[half] <= k) ? (base + half) : base;
+        len -= half;
       }
-      if (lo < N && entries_[lo].key == key) {
-        return entries_[lo].value;
+      if (*base == k) {
+        return static_cast<std::size_t>(
+            sparse_values_[static_cast<std::size_t>(base - sparse_keys_.data())]);
       }
       return std::nullopt;
     }
   }
 
-  [[nodiscard]] constexpr size_t size() const noexcept { return N; }
+  [[nodiscard]] constexpr std::size_t size() const noexcept { return N; }
   [[nodiscard]] constexpr bool empty() const noexcept { return false; }
 
  private:
-  uint64_t min_ord_{0};
-  uint64_t max_ord_{0};
-  std::array<int_map_entry<KeyT>, N> entries_{};
-  std::array<uint32_t, is_dense ? DenseSize : 1> dense_table_{};
+  storage_key_t min_key_{};
+  storage_key_t max_key_{};
+  REFL_NO_UNIQUE_ADDRESS
+  std::conditional_t<is_dense, detail::empty_map_storage,
+                     std::array<storage_key_t, N>>
+      sparse_keys_{};
+  REFL_NO_UNIQUE_ADDRESS
+  std::conditional_t<is_dense, detail::empty_map_storage,
+                     std::array<SlotT, N>>
+      sparse_values_{};
+  REFL_NO_UNIQUE_ADDRESS
+  std::conditional_t<is_dense, std::array<SlotT, DenseSize>,
+                     detail::empty_map_storage>
+      dense_table_{};
 };
 
 template <typename KeyT>
-class static_int_map<KeyT, 0, 0> {
+class static_int_map<KeyT, 0, 0, std::uint32_t> {
  public:
   static constexpr bool is_dense = false;
 
@@ -275,10 +539,11 @@ class static_int_map<KeyT, 0, 0> {
   consteval explicit static_int_map(
       const std::array<int_map_entry<KeyT>, 0>&) noexcept {}
 
-  [[nodiscard]] constexpr std::optional<size_t> find(KeyT) const noexcept {
+  [[nodiscard]] REFL_FORCE_INLINE constexpr std::optional<std::size_t> find(
+      KeyT) const noexcept {
     return std::nullopt;
   }
-  [[nodiscard]] constexpr size_t size() const noexcept { return 0; }
+  [[nodiscard]] constexpr std::size_t size() const noexcept { return 0; }
   [[nodiscard]] constexpr bool empty() const noexcept { return true; }
 };
 
@@ -287,14 +552,18 @@ template <auto Entries>
   using array_t = std::remove_cvref_t<decltype(Entries)>;
   using entry_t = typename array_t::value_type;
   using key_t = decltype(entry_t::key);
-  constexpr size_t N = std::tuple_size_v<array_t>;
+  constexpr std::size_t N = std::tuple_size_v<array_t>;
   if constexpr (N == 0) {
     return static_int_map<key_t, 0, 0>{};
   }
   else {
-    constexpr size_t dense_size = detail::compute_dense_size(Entries);
-    return static_int_map<key_t, N, dense_size>(Entries);
+    constexpr std::size_t dense_size = detail::compute_dense_size(Entries);
+    constexpr std::size_t max_val = detail::compute_max_value(Entries);
+    using slot_t = typename decltype(detail::select_slot_type<max_val>())::type;
+    return static_int_map<key_t, N, dense_size, slot_t>(Entries);
   }
 }
 
 }  // namespace refl
+
+#undef REFL_NO_UNIQUE_ADDRESS
