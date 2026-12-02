@@ -31,38 +31,50 @@ inline constexpr bool is_specialization_of_v =
 template <typename T>
 struct is_std_array : std::false_type {};
 
-template <typename T, size_t N>
+template <typename T, std::size_t N>
 struct is_std_array<std::array<T, N>> : std::true_type {};
 
 template <typename T>
 struct is_std_span : std::false_type {};
 
-template <typename T, size_t Extent>
+template <typename T, std::size_t Extent>
 struct is_std_span<std::span<T, Extent>> : std::true_type {};
 
 template <typename T>
-struct is_basic_string_char : std::false_type {};
+inline constexpr bool is_char_v = false;
+template <> inline constexpr bool is_char_v<char> = true;
+template <> inline constexpr bool is_char_v<wchar_t> = true;
+template <> inline constexpr bool is_char_v<char8_t> = true;
+template <> inline constexpr bool is_char_v<char16_t> = true;
+template <> inline constexpr bool is_char_v<char32_t> = true;
 
-template <typename Traits, typename Alloc>
-struct is_basic_string_char<std::basic_string<char, Traits, Alloc>>
+template <typename T>
+struct is_basic_string : std::false_type {};
+
+template <typename CharT, typename Traits, typename Alloc>
+  requires is_char_v<CharT>
+struct is_basic_string<std::basic_string<CharT, Traits, Alloc>>
     : std::true_type {};
 
 template <typename T>
-struct is_basic_string_view_char : std::false_type {};
+struct is_basic_string_view : std::false_type {};
 
-template <typename Traits>
-struct is_basic_string_view_char<std::basic_string_view<char, Traits>>
+template <typename CharT, typename Traits>
+  requires is_char_v<CharT>
+struct is_basic_string_view<std::basic_string_view<CharT, Traits>>
     : std::true_type {};
+
+template <typename T>
+inline constexpr bool is_c_string_ptr_v = false;
+
+template <typename CharT>
+  requires is_char_v<std::remove_const_t<CharT>>
+inline constexpr bool is_c_string_ptr_v<CharT*> = true;
 
 }  // namespace detail
 
 template <typename T>
-concept char_type =
-    std::same_as<std::remove_cvref_t<T>, char> ||
-    std::same_as<std::remove_cvref_t<T>, wchar_t> ||
-    std::same_as<std::remove_cvref_t<T>, char8_t> ||
-    std::same_as<std::remove_cvref_t<T>, char16_t> ||
-    std::same_as<std::remove_cvref_t<T>, char32_t>;
+concept char_type = detail::is_char_v<std::remove_cvref_t<T>>;
 
 template <typename T>
 concept bool_type = std::same_as<std::remove_cvref_t<T>, bool>;
@@ -82,11 +94,15 @@ concept enum_type = std::is_enum_v<std::remove_cvref_t<T>>;
 
 template <typename T>
 concept string_type =
-    detail::is_basic_string_char<std::remove_cvref_t<T>>::value;
+    detail::is_basic_string<std::remove_cvref_t<T>>::value;
 
 template <typename T>
 concept string_view_type =
-    detail::is_basic_string_view_char<std::remove_cvref_t<T>>::value;
+    detail::is_basic_string_view<std::remove_cvref_t<T>>::value;
+
+template <typename T>
+concept c_string_type =
+    detail::is_c_string_ptr_v<std::remove_cvref_t<T>>;
 
 template <typename T>
 concept string_like = string_type<T> || string_view_type<T>;

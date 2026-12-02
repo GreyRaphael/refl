@@ -1,6 +1,30 @@
 #pragma once
 
+// =============================================================================
+// EXPERIMENTAL / PREVIEW BACKEND (C++26 P2996 Static Reflection)
+// C++20+ is the default production baseline. This backend is an experimental
+// preview gated behind REFL_HAS_CXX26_REFLECTION (REFL_ENABLE_CXX26=ON).
+// =============================================================================
+
 #include "refl/config.hpp"
+
+namespace refl {
+
+// Explicit opt-in trait for reflecting private/protected members in C++26 mode.
+// By default, C++26 reflection uses access_context::current() so private state
+// is not leaked unintentionally into serialization or generic reflection.
+// Declared unconditionally so cross-standard headers can specialize it under
+// C++20 builds as well.
+//
+// Note (P2996 splice access rules): access_context::unchecked() relaxes
+// reflection discovery, whereas member splice expressions (`obj.[:m:]`) inside
+// `detail::backend_cxx26` remain subject to C++ member access rules unless `T`
+// grants access (e.g., via `friend struct refl::reflect_access;` / `meta_config`)
+// or exposes public members.
+template <typename T>
+inline constexpr bool allow_private_reflection_v = false;
+
+}  // namespace refl
 
 #if REFL_HAS_CXX26_REFLECTION
 
@@ -17,15 +41,7 @@
 #include "refl/attrs.hpp"
 #include "refl/meta_config.hpp"
 
-namespace refl {
-
-// Explicit opt-in trait for reflecting private/protected members in C++26 mode.
-// By default, C++26 reflection uses access_context::current() so private state
-// is not leaked unintentionally into serialization or generic reflection.
-template <typename T>
-inline constexpr bool allow_private_reflection_v = false;
-
-namespace detail {
+namespace refl::detail {
 
 template <std::meta::info Info>
 consteval auto annotations_array() {
@@ -46,7 +62,8 @@ consteval bool has_annotation() noexcept {
 
 template <std::meta::info Base>
 consteval bool should_skip_base() noexcept {
-  using base_t = std::remove_cvref_t<typename[:std::meta::type_of(Base):]>;
+  constexpr auto base_type = std::meta::dealias(std::meta::type_of(Base));
+  using base_t = std::remove_cvref_t<typename[:base_type:]>;
   if constexpr (skip_base_v<base_t>) {
     return true;
   }
@@ -54,20 +71,30 @@ consteval bool should_skip_base() noexcept {
     return true;
   }
   else {
-    return has_annotation<std::meta::type_of(Base), is_skip_base_attr>();
+    return has_annotation<base_type, is_skip_base_attr>();
   }
 }
 
 template <std::meta::info Member>
+consteval bool is_supported_data_member() noexcept {
+  return !std::meta::is_bit_field(Member) && std::meta::has_identifier(Member);
+}
+
+template <std::meta::info Member>
 consteval bool should_skip_member() noexcept {
-  return has_annotation<Member, is_skip_attr>();
+  if constexpr (!is_supported_data_member<Member>()) {
+    return true;
+  }
+  else {
+    return has_annotation<Member, is_skip_attr>();
+  }
 }
 
 template <std::meta::info Member>
 consteval auto extract_member_attrs() noexcept {
   static constexpr auto anns = annotations_array<Member>();
-  return [&]<size_t... Is>(std::index_sequence<Is...>) {
-    auto single = []<size_t K>() consteval {
+  return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+    auto single = []<std::size_t K>() consteval {
       constexpr auto ann = anns[K];
       using ann_t = std::remove_cvref_t<typename[:std::meta::type_of(ann):]>;
       if constexpr (std::derived_from<ann_t, attr_tag>) {
@@ -81,26 +108,127 @@ consteval auto extract_member_attrs() noexcept {
   }(std::make_index_sequence<anns.size()>{});
 }
 
-template <std::meta::info Type, bool AllowPrivate>
-consteval void append_data_members(std::vector<std::meta::info>& out) {
-  constexpr auto ctx = AllowPrivate ? std::meta::access_context::unchecked()
-                                    : std::meta::access_context::current();
+consteval bool contains_meta_info(const std::vector<std::meta::info>& list,
+                                  std::meta::info target) noexcept {
+  for (std::meta::info item : list) {
+    if (item == target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+template <std::meta::info Type>
+consteval void append_data_members(
+    std::vector<std::meta::info>& out,
+    std::vector<std::meta::info>& visited_vbases) {
+  constexpr auto type_info = std::meta::dealias(Type);
+  using cur_t = std::remove_cvref_t<typename[:type_info:]>;
+  constexpr auto ctx = allow_private_reflection_v<cur_t>
+                           ? std::meta::access_context::unchecked()
+                           : std::meta::access_context::current();
   static constexpr auto bases =
-      std::define_static_array(std::meta::bases_of(Type, ctx));
+      std::define_static_array(std::meta::bases_of(type_info, ctx));
   template for (constexpr auto base : bases) {
     if constexpr (!should_skip_base<base>()) {
-      append_data_members<std::meta::type_of(base), AllowPrivate>(out);
+      constexpr auto base_type =
+          std::meta::dealias(std::meta::type_of(base));
+      if constexpr (std::meta::is_virtual(base)) {
+        if (!contains_meta_info(visited_vbases, base_type)) {
+          visited_vbases.push_back(base_type);
+          append_data_members<base_type>(out, visited_vbases);
+        }
+      }
+      else {
+        append_data_members<base_type>(out, visited_vbases);
+      }
     }
   }
 
-  static constexpr auto direct_members =
-      std::define_static_array(std::meta::nonstatic_data_members_of(Type, ctx));
+  static constexpr auto direct_members = std::define_static_array(
+      std::meta::nonstatic_data_members_of(type_info, ctx));
   template for (constexpr auto member : direct_members) {
     if constexpr (!should_skip_member<member>()) {
       out.push_back(member);
     }
   }
 }
+
+template <std::meta::info Type>
+consteval bool has_any_reflectable_member(
+    std::vector<std::meta::info>& visited_vbases) {
+  constexpr auto type_info = std::meta::dealias(Type);
+  using cur_t = std::remove_cvref_t<typename[:type_info:]>;
+  constexpr auto ctx = allow_private_reflection_v<cur_t>
+                           ? std::meta::access_context::unchecked()
+                           : std::meta::access_context::current();
+  static constexpr auto direct_members = std::define_static_array(
+      std::meta::nonstatic_data_members_of(type_info, ctx));
+  template for (constexpr auto member : direct_members) {
+    if constexpr (is_supported_data_member<member>()) {
+      return true;
+    }
+  }
+
+  static constexpr auto bases =
+      std::define_static_array(std::meta::bases_of(type_info, ctx));
+  template for (constexpr auto base : bases) {
+    if constexpr (!should_skip_base<base>()) {
+      constexpr auto base_type =
+          std::meta::dealias(std::meta::type_of(base));
+      if constexpr (std::meta::is_virtual(base)) {
+        if (!contains_meta_info(visited_vbases, base_type)) {
+          visited_vbases.push_back(base_type);
+          if (has_any_reflectable_member<base_type>(visited_vbases)) {
+            return true;
+          }
+        }
+      }
+      else if (has_any_reflectable_member<base_type>(visited_vbases)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+consteval bool is_in_std_namespace(std::meta::info type_info) noexcept {
+  auto cur = std::meta::dealias(type_info);
+  while (std::meta::has_parent(cur)) {
+    cur = std::meta::parent_of(cur);
+    if (cur == ^^std) {
+      return true;
+    }
+  }
+  return false;
+}
+
+template <typename T>
+consteval bool compute_cxx26_reflectable() noexcept {
+  using U = std::remove_cvref_t<T>;
+  if constexpr (!std::is_class_v<U>) {
+    return false;
+  }
+  else if constexpr (!requires { sizeof(U); }) {
+    return false;
+  }
+  else if constexpr (std::is_abstract_v<U> || std::is_polymorphic_v<U>) {
+    return false;
+  }
+  else if constexpr (is_in_std_namespace(^^U)) {
+    return false;
+  }
+  else if constexpr (std::is_empty_v<U>) {
+    return true;
+  }
+  else {
+    std::vector<std::meta::info> visited_vbases;
+    return has_any_reflectable_member<^^U>(visited_vbases);
+  }
+}
+
+template <typename T>
+inline constexpr bool is_cxx26_reflectable_v = compute_cxx26_reflectable<T>();
 
 template <typename T>
 struct backend_cxx26 {
@@ -109,41 +237,50 @@ struct backend_cxx26 {
 
   static consteval auto collect_members() {
     std::vector<std::meta::info> out;
-    append_data_members<^^type, allow_private>(out);
+    std::vector<std::meta::info> visited_vbases;
+    append_data_members<^^type>(out, visited_vbases);
     return std::define_static_array(out);
   }
 
   static constexpr auto members = collect_members();
-  static constexpr size_t count = members.size();
+  static constexpr std::size_t count = members.size();
 
   static consteval std::string_view struct_name() noexcept {
-    static constexpr auto anns = annotations_array<^^type>();
+    static constexpr auto anns =
+        annotations_array<std::meta::dealias(^^type)>();
+    std::string_view found{};
+    std::size_t name_count = 0;
     template for (constexpr auto ann : anns) {
       using ann_t = std::remove_cvref_t<typename[:std::meta::type_of(ann):]>;
       if constexpr (is_struct_name_attr<ann_t>::value) {
-        return ann_t::value;
+        found = ann_t::value;
+        ++name_count;
       }
     }
-    return {};
+    if (name_count > 1) {
+      ::refl::detail::consteval_fail(
+          "duplicate struct_name annotation on type");
+    }
+    return found;
   }
 
-  template <size_t I>
+  template <std::size_t I>
   static consteval auto field_attrs() noexcept {
     return extract_member_attrs<members[I]>();
   }
 
-  template <size_t I>
+  template <std::size_t I>
   static consteval bool is_required() noexcept {
-    return has_attr_v<required_t, decltype(field_attrs<I>())>;
+    return has_attr_if_v<is_required_attr, decltype(field_attrs<I>())>;
   }
 
-  template <size_t I>
+  template <std::size_t I>
   static consteval std::string_view raw_name() noexcept {
     return std::meta::identifier_of(members[I]);
   }
 
  private:
-  template <size_t... Is>
+  template <std::size_t... Is>
   static consteval std::array<std::string_view, count> field_names_impl(
       std::index_sequence<Is...>) noexcept {
     return {get_alias_or(field_attrs<Is>(),
@@ -160,16 +297,16 @@ struct backend_cxx26 {
     }
   }
 
-  template <size_t I>
+  template <std::size_t I>
   using field_value_type =
       std::remove_cvref_t<typename[:std::meta::type_of(members[I]):]>;
 
-  template <size_t I>
+  template <std::size_t I>
   [[nodiscard]] static constexpr auto& get(type& obj) noexcept {
     return obj.[:members[I]:];
   }
 
-  template <size_t I>
+  template <std::size_t I>
   [[nodiscard]] static constexpr const auto& get(const type& obj) noexcept {
     return obj.[:members[I]:];
   }
@@ -177,13 +314,12 @@ struct backend_cxx26 {
   template <typename Obj, typename Visitor>
   REFL_FORCE_INLINE static constexpr decltype(auto) visit(Obj& obj,
                                                           Visitor&& visitor) {
-    return [&]<size_t... Is>(std::index_sequence<Is...>) -> decltype(auto) {
+    return [&]<std::size_t... Is>(std::index_sequence<Is...>) -> decltype(auto) {
       return std::forward<Visitor>(visitor)(obj.[:members[Is]:]...);
     }(std::make_index_sequence<count>{});
   }
 };
 
-}  // namespace detail
-}  // namespace refl
+}  // namespace refl::detail
 
 #endif  // REFL_HAS_CXX26_REFLECTION

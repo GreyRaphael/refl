@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <string_view>
 #include <type_traits>
@@ -19,24 +20,227 @@ consteval std::string_view raw_type_signature() noexcept {
 #endif
 }
 
-constexpr std::string_view extract_short_name(std::string_view full) noexcept {
-  size_t depth = 0;
-  size_t last_sep = 0;
-  for (size_t i = 0; i < full.size(); ++i) {
-    const char c = full[i];
-    if (c == '<' || c == '(') {
-      ++depth;
+constexpr bool is_type_ident_char(char c) noexcept {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_';
+}
+
+constexpr bool is_hex_digit_char(char c) noexcept {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+         (c >= 'A' && c <= 'F');
+}
+
+constexpr std::size_t skip_quoted_literal(std::string_view sv, std::size_t i,
+                                          char quote) noexcept {
+  ++i;
+  while (i < sv.size()) {
+    if (sv[i] == '\\' && i + 1 < sv.size()) {
+      i += 2;
+      continue;
     }
-    else if ((c == '>' || c == ')') && depth > 0) {
-      --depth;
+    if (sv[i] == quote) {
+      return i;
     }
-    else if (depth == 0 && c == ':' && i + 1 < full.size() &&
-             full[i + 1] == ':') {
-      last_sep = i + 2;
-      ++i;
+    ++i;
+  }
+  return sv.size() - 1;
+}
+
+constexpr std::size_t match_msvc_tag_prefix(std::string_view sv,
+                                            std::size_t i) noexcept {
+  if (i > 0 && is_type_ident_char(sv[i - 1])) {
+    return 0;
+  }
+  const std::string_view rest = sv.substr(i);
+  for (std::string_view prefix : {"struct ", "class ", "union ", "enum "}) {
+    if (rest.starts_with(prefix)) {
+      return prefix.size();
     }
   }
-  return full.substr(last_sep);
+  return 0;
+}
+
+constexpr std::size_t msvc_clean_length(std::string_view raw) noexcept {
+  std::size_t len = 0;
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    const char c = raw[i];
+    if (c == '"') {
+      const std::size_t end = skip_quoted_literal(raw, i, '"');
+      len += end - i + 1;
+      i = end;
+      continue;
+    }
+    if (c == '\'' &&
+        (i == 0 || (!is_hex_digit_char(raw[i - 1]) && raw[i - 1] != '\''))) {
+      const std::size_t end = skip_quoted_literal(raw, i, '\'');
+      len += end - i + 1;
+      i = end;
+      continue;
+    }
+    const std::size_t skip = match_msvc_tag_prefix(raw, i);
+    if (skip > 0) {
+      i += skip - 1;
+      continue;
+    }
+    ++len;
+  }
+  return len;
+}
+
+template <std::size_t OutLen>
+consteval std::array<char, OutLen + 1> strip_msvc_tags(
+    std::string_view raw) noexcept {
+  std::array<char, OutLen + 1> buf{};
+  std::size_t pos = 0;
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    const char c = raw[i];
+    if (c == '"') {
+      const std::size_t end = skip_quoted_literal(raw, i, '"');
+      for (std::size_t k = i; k <= end; ++k) {
+        buf[pos++] = raw[k];
+      }
+      i = end;
+      continue;
+    }
+    if (c == '\'' &&
+        (i == 0 || (!is_hex_digit_char(raw[i - 1]) && raw[i - 1] != '\''))) {
+      const std::size_t end = skip_quoted_literal(raw, i, '\'');
+      for (std::size_t k = i; k <= end; ++k) {
+        buf[pos++] = raw[k];
+      }
+      i = end;
+      continue;
+    }
+    const std::size_t skip = match_msvc_tag_prefix(raw, i);
+    if (skip > 0) {
+      i += skip - 1;
+      continue;
+    }
+    buf[pos++] = c;
+  }
+  buf[pos] = '\0';
+  return buf;
+}
+
+template <typename U>
+consteval std::string_view raw_sliced_type_name() noexcept {
+  constexpr std::string_view s = raw_type_signature<int>();
+  constexpr std::size_t p = s.find("int");
+  if constexpr (p == std::string_view::npos || s.size() < p + 3) {
+    consteval_fail("failed to locate sample type in compiler signature");
+    return {};
+  }
+  else {
+    constexpr std::size_t suf = s.size() - p - 3;
+    constexpr std::string_view cur = raw_type_signature<U>();
+    if constexpr (cur.size() < p + suf) {
+      consteval_fail("failed to slice type name from compiler signature");
+      return {};
+    }
+    else {
+      return cur.substr(p, cur.size() - p - suf);
+    }
+  }
+}
+
+#if REFL_COMPILER_MSVC
+template <typename U>
+struct msvc_type_name_storage {
+  static constexpr std::string_view raw = raw_sliced_type_name<U>();
+  static constexpr std::size_t clean_len = msvc_clean_length(raw);
+  static constexpr auto data = strip_msvc_tags<clean_len>(raw);
+  static constexpr std::string_view view{data.data(), clean_len};
+};
+#endif
+
+constexpr std::size_t skip_operator_token(std::string_view full, std::size_t i,
+                                          std::size_t depth) noexcept {
+  i += 8;  // past "operator"
+  while (i < full.size() && full[i] == ' ') {
+    ++i;
+  }
+  if (i >= full.size()) {
+    return full.size() - 1;
+  }
+  const std::string_view rest = full.substr(i);
+  if (rest.starts_with("<<=") || rest.starts_with(">>=") ||
+      rest.starts_with("<=>")) {
+    return i + 2;
+  }
+  if (rest.starts_with("<<") || rest.starts_with("<=") ||
+      rest.starts_with(">=") || rest.starts_with("->*") ||
+      rest.starts_with("->") || rest.starts_with("()") ||
+      rest.starts_with("[]")) {
+    return i + 1;
+  }
+  if (full[i] == '>') {
+    std::size_t gt_run = 0;
+    while (i + gt_run < full.size() && full[i + gt_run] == '>') {
+      ++gt_run;
+    }
+    if (gt_run >= 2) {
+      if (i + gt_run < full.size() &&
+          (full[i + gt_run] != ' ' ||
+           (i + gt_run + 1 < full.size() && full[i + gt_run + 1] == '>'))) {
+        return i + 1;  // Closing '>' is after ',', ')', or space + '>'.
+      }
+      if (gt_run > depth) {
+        const std::size_t op_gts = (gt_run - depth >= 2) ? 2 : 1;
+        return i + op_gts - 1;
+      }
+    }
+    return i;
+  }
+  if (full[i] == '<') {
+    return i;
+  }
+  return i - 1;
+}
+
+constexpr std::string_view extract_short_name(std::string_view full) noexcept {
+  std::size_t depth = 0;
+  std::size_t last_sep = 0;
+  bool has_top_level_compound = false;
+
+  for (std::size_t i = 0; i < full.size(); ++i) {
+    const char c = full[i];
+    if (c == '"') {
+      i = skip_quoted_literal(full, i, '"');
+      continue;
+    }
+    if (c == '\'' &&
+        (i == 0 || (!is_hex_digit_char(full[i - 1]) && full[i - 1] != '\''))) {
+      i = skip_quoted_literal(full, i, '\'');
+      continue;
+    }
+
+    if (depth > 0 && c == 'o' && full.substr(i).starts_with("operator") &&
+        (i == 0 || !is_type_ident_char(full[i - 1])) &&
+        (i + 8 < full.size() && !is_type_ident_char(full[i + 8]))) {
+      i = skip_operator_token(full, i, depth);
+      continue;
+    }
+
+    if (c == '<' || c == '(' || c == '{') {
+      ++depth;
+    }
+    else if ((c == '>' || c == ')' || c == '}') && depth > 0) {
+      --depth;
+    }
+    else if (depth == 0) {
+      if (c == ':' && i + 1 < full.size() && full[i + 1] == ':') {
+        if (i + 2 < full.size() && full[i + 2] == '*') {
+          has_top_level_compound = true;
+        }
+        last_sep = i + 2;
+        ++i;
+      }
+      else if (c == ' ' || c == '*' || c == '&' || c == '[') {
+        has_top_level_compound = true;
+      }
+    }
+  }
+  return has_top_level_compound ? full : full.substr(last_sep);
 }
 
 }  // namespace detail
@@ -44,20 +248,11 @@ constexpr std::string_view extract_short_name(std::string_view full) noexcept {
 template <typename T>
 [[nodiscard]] consteval std::string_view type_name() noexcept {
   using U = std::remove_cvref_t<T>;
-  constexpr std::string_view s = detail::raw_type_signature<int>();
-  constexpr size_t p = s.find("int");
-  constexpr size_t suf = s.size() - p - 3;
-  constexpr std::string_view cur = detail::raw_type_signature<U>();
-  std::string_view name = cur.substr(p, cur.size() - p - suf);
 #if REFL_COMPILER_MSVC
-  for (std::string_view prefix : {"struct ", "class ", "union ", "enum "}) {
-    if (name.starts_with(prefix)) {
-      name.remove_prefix(prefix.size());
-      break;
-    }
-  }
+  return detail::msvc_type_name_storage<U>::view;
+#else
+  return detail::raw_sliced_type_name<U>();
 #endif
-  return name;
 }
 
 template <typename T>

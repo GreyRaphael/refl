@@ -11,27 +11,81 @@
 
 namespace refl {
 
+template <auto MemberPtr, typename... Attrs>
+  requires std::is_member_object_pointer_v<
+      std::remove_cvref_t<decltype(MemberPtr)>>
+struct field_descriptor;
+
+namespace detail {
+
+template <typename T>
+struct is_field_descriptor : std::false_type {};
+
+template <auto MemberPtr, typename... Attrs>
+struct is_field_descriptor<field_descriptor<MemberPtr, Attrs...>>
+    : std::true_type {};
+
+template <typename Tuple>
+struct is_field_descriptor_tuple : std::false_type {};
+
+template <typename... Ts>
+struct is_field_descriptor_tuple<std::tuple<Ts...>>
+    : std::bool_constant<(is_field_descriptor<std::remove_cvref_t<Ts>>::value &&
+                          ...)> {};
+
+template <typename Tuple>
+struct is_std_tuple : std::false_type {};
+
+template <typename... Ts>
+struct is_std_tuple<std::tuple<Ts...>> : std::true_type {};
+
+template <typename V>
+concept safe_static_name =
+    std::same_as<std::remove_cvref_t<V>, std::string_view> ||
+    std::same_as<std::remove_cvref_t<V>, const char*> ||
+    (std::is_lvalue_reference_v<V> &&
+     ((std::is_bounded_array_v<std::remove_reference_t<V>> &&
+       std::same_as<
+           std::remove_cv_t<std::remove_extent_t<std::remove_reference_t<V>>>,
+           char>) ||
+      requires(V v) {
+        { v.view() } -> std::same_as<std::string_view>;
+      }));
+
+}  // namespace detail
+
 // Primary template left undefined; specialize for non-aggregates or custom
 // field metadata (aliases, skipped fields, schema tags, custom name, etc.).
 template <typename T>
 struct meta_config;
 
 template <typename T>
-concept has_meta_config = requires { meta_config<std::remove_cvref_t<T>>::fields; };
+concept has_meta_config = requires {
+  meta_config<std::remove_cvref_t<T>>::fields;
+} && detail::is_field_descriptor_tuple<
+    std::remove_cvref_t<decltype(meta_config<std::remove_cvref_t<T>>::fields)>>::value;
 
 template <typename T>
 concept has_meta_config_name = requires {
-  { meta_config<std::remove_cvref_t<T>>::name } -> std::convertible_to<std::string_view>;
+  { meta_config<std::remove_cvref_t<T>>::name } -> detail::safe_static_name;
 };
+
+template <typename T>
+concept has_meta_config_attrs = requires {
+  meta_config<std::remove_cvref_t<T>>::attrs;
+} && detail::is_std_tuple<
+    std::remove_cvref_t<decltype(meta_config<std::remove_cvref_t<T>>::attrs)>>::value;
 
 // Macro-free extension point for intrusive / private-member reflection.
 // Classes can expose `static constexpr auto refl_fields()` (and optionally
-// `static constexpr std::string_view refl_name()`) and declare
-// `friend struct refl::reflect_access;`.
+// `static constexpr std::string_view refl_name()` / `refl_attrs()`) and
+// declare `friend struct refl::reflect_access;`.
 struct reflect_access {
   template <typename T>
   static constexpr auto fields()
-    requires requires { std::remove_cvref_t<T>::refl_fields(); }
+    requires requires { std::remove_cvref_t<T>::refl_fields(); } &&
+             detail::is_field_descriptor_tuple<
+                 std::remove_cvref_t<decltype(std::remove_cvref_t<T>::refl_fields())>>::value
   {
     return std::remove_cvref_t<T>::refl_fields();
   }
@@ -39,10 +93,19 @@ struct reflect_access {
   template <typename T>
   static constexpr std::string_view name()
     requires requires {
-      { std::remove_cvref_t<T>::refl_name() } -> std::convertible_to<std::string_view>;
+      { std::remove_cvref_t<T>::refl_name() } -> detail::safe_static_name;
     }
   {
-    return std::remove_cvref_t<T>::refl_name();
+    return std::string_view(std::remove_cvref_t<T>::refl_name());
+  }
+
+  template <typename T>
+  static constexpr auto attrs()
+    requires requires { std::remove_cvref_t<T>::refl_attrs(); } &&
+             detail::is_std_tuple<
+                 std::remove_cvref_t<decltype(std::remove_cvref_t<T>::refl_attrs())>>::value
+  {
+    return std::remove_cvref_t<T>::refl_attrs();
   }
 };
 
@@ -51,6 +114,9 @@ concept has_intrusive_meta = requires { reflect_access::fields<T>(); };
 
 template <typename T>
 concept has_intrusive_name = requires { reflect_access::name<T>(); };
+
+template <typename T>
+concept has_intrusive_attrs = requires { reflect_access::attrs<T>(); };
 
 template <typename Ptr>
 struct member_ptr_traits;
@@ -79,7 +145,7 @@ constexpr bool is_ident_char(char c) noexcept {
 
 constexpr std::string_view trim_trailing_non_ident(
     std::string_view sv) noexcept {
-  size_t len = sv.size();
+  std::size_t len = sv.size();
   while (len > 0 && !is_ident_char(sv[len - 1])) {
     --len;
   }
@@ -96,47 +162,67 @@ template <typename Ptr>
 msvc_member_ptr_box(Ptr) -> msvc_member_ptr_box<Ptr>;
 
 template <typename T>
-struct msvc_fake_owner {
-  inline static std::remove_cvref_t<T> value{};
+struct msvc_fake_union {
+  union storage {
+    char dummy{};
+    T value;
+    constexpr storage() noexcept : dummy{} {}
+    constexpr ~storage() noexcept {}
+  };
+  inline static constexpr storage instance{};
 };
 
 template <auto MemberPtr>
 inline constexpr auto msvc_wrapped_member_ptr = msvc_member_ptr_box{
-    &(msvc_fake_owner<
-        typename member_ptr_traits<decltype(MemberPtr)>::owner_type>::value.*
-      MemberPtr)};
+    &(msvc_fake_union<std::remove_cvref_t<
+          typename member_ptr_traits<decltype(MemberPtr)>::owner_type>>::
+          instance.value.*MemberPtr)};
 
 template <auto Box>
 consteval std::string_view msvc_extract_ptr_name() noexcept {
   constexpr std::string_view sig = __FUNCSIG__;
   constexpr auto end = sig.rfind("}>");
+  if constexpr (end == std::string_view::npos) {
+    ::refl::detail::consteval_fail("failed to parse MSVC member pointer sig");
+    return {};
+  }
   constexpr auto body = sig.substr(0, end);
   constexpr auto arrow = body.rfind("->");
-  constexpr std::string_view raw_tail =
-      (arrow != std::string_view::npos)
-          ? body.substr(arrow + 2)
-          : body.substr(body.find_last_of(".:") + 1);
-  return trim_trailing_non_ident(raw_tail);
+  if constexpr (arrow != std::string_view::npos) {
+    return trim_trailing_non_ident(body.substr(arrow + 2));
+  }
+  constexpr auto sep = body.find_last_of(".:");
+  if constexpr (sep == std::string_view::npos) {
+    ::refl::detail::consteval_fail("failed to locate MSVC member separator");
+    return {};
+  }
+  return trim_trailing_non_ident(body.substr(sep + 1));
 }
 #endif
 
 template <auto Ptr>
 consteval std::string_view member_ptr_name() noexcept {
 #if REFL_COMPILER_MSVC
-  if constexpr (std::is_member_object_pointer_v<decltype(Ptr)> &&
-                std::is_default_constructible_v<
-                    typename member_ptr_traits<decltype(Ptr)>::owner_type>) {
+  if constexpr (std::is_member_object_pointer_v<decltype(Ptr)>) {
     return msvc_extract_ptr_name<msvc_wrapped_member_ptr<Ptr>>();
   }
 #endif
   constexpr std::string_view sample = raw_nttp_signature<0>();
-  constexpr size_t prefix_len = sample.find('0');
-  constexpr size_t suffix_len = sample.size() - prefix_len - 1;
+  constexpr std::size_t prefix_len = sample.find('0');
+  if constexpr (prefix_len == std::string_view::npos) {
+    ::refl::detail::consteval_fail("failed to locate NTTP sample marker");
+    return {};
+  }
+  constexpr std::size_t suffix_len = sample.size() - prefix_len - 1;
   constexpr std::string_view raw = raw_nttp_signature<Ptr>();
+  if constexpr (raw.size() < prefix_len + suffix_len) {
+    ::refl::detail::consteval_fail("failed to slice NTTP member signature");
+    return {};
+  }
   constexpr std::string_view body =
       raw.substr(prefix_len, raw.size() - prefix_len - suffix_len);
 
-  constexpr size_t colon_pos = body.rfind("::");
+  constexpr std::size_t colon_pos = body.rfind("::");
   constexpr std::string_view tail =
       (colon_pos == std::string_view::npos) ? body : body.substr(colon_pos + 2);
 
@@ -154,6 +240,8 @@ constexpr std::string_view normalize_member_name(
 }  // namespace detail
 
 template <auto MemberPtr, typename... Attrs>
+  requires std::is_member_object_pointer_v<
+      std::remove_cvref_t<decltype(MemberPtr)>>
 struct field_descriptor {
   using owner_type = typename member_ptr_traits<
       std::remove_cvref_t<decltype(MemberPtr)>>::owner_type;
@@ -184,6 +272,8 @@ struct field_descriptor {
 };
 
 template <auto MemberPtr, typename... Attrs>
+  requires std::is_member_object_pointer_v<
+      std::remove_cvref_t<decltype(MemberPtr)>>
 [[nodiscard]] consteval auto field(Attrs... attrs) noexcept {
   return field_descriptor<MemberPtr, Attrs...>{std::tuple<Attrs...>{attrs...}};
 }
