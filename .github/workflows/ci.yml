@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux GCC Release
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            build_type: Release
+            sanitizers: "OFF"
+            benchmarks: "ON"
+          - name: Linux Clang Release
+            os: ubuntu-latest
+            cc: clang
+            cxx: clang++
+            build_type: Release
+            sanitizers: "OFF"
+            benchmarks: "OFF"
+          - name: Linux GCC Debug
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            build_type: Debug
+            sanitizers: "OFF"
+            benchmarks: "OFF"
+          - name: Linux GCC ASan+UBSan
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            build_type: Debug
+            sanitizers: "ON"
+            benchmarks: "OFF"
+          - name: Linux Clang ASan+UBSan
+            os: ubuntu-latest
+            cc: clang
+            cxx: clang++
+            build_type: Debug
+            sanitizers: "ON"
+            benchmarks: "OFF"
+          - name: macOS Apple Clang Release
+            os: macos-latest
+            cc: ""
+            cxx: ""
+            build_type: Release
+            sanitizers: "OFF"
+            benchmarks: "OFF"
+          - name: Windows VS2022 Release
+            os: windows-2022
+            cc: ""
+            cxx: ""
+            build_type: Release
+            sanitizers: "OFF"
+            benchmarks: "OFF"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.cc }}" ]; then
+            export CC="${{ matrix.cc }}"
+            export CXX="${{ matrix.cxx }}"
+          fi
+          cmake -S . -B .build \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DREFL_ENABLE_SANITIZERS=${{ matrix.sanitizers }} \
+            -DREFL_BUILD_BENCHMARKS=${{ matrix.benchmarks }}
+
+      - name: Build
+        shell: bash
+        run: cmake --build .build --config ${{ matrix.build_type }} -j 4
+
+      - name: Run CTest
+        shell: bash
+        run: ctest --test-dir .build -C ${{ matrix.build_type }} --output-on-failure
+
+      - name: Run Example
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "windows-2022" ]; then
+            ./.build/Release/basic_usage.exe
+          else
+            ./.build/basic_usage
+          fi
+
+      - name: Benchmark Smoke Run
+        if: matrix.os == 'ubuntu-latest' && matrix.cxx == 'g++' && matrix.build_type == 'Release'
+        shell: bash
+        run: ./.build/bench_dispatch
+
+      - name: Standalone & -fno-exceptions Compile Check
+        if: matrix.os == 'ubuntu-latest' && matrix.build_type == 'Release'
+        shell: bash
+        run: |
+          for std in c++20 c++23; do
+            cat <<'EOF' | ${{ matrix.cxx }} -std=${std} -O2 -fno-exceptions -Wall -Wextra -Wpedantic -Werror -Iinclude -x c++ - -o /tmp/refl_standalone_check
+          #include "refl/refl.hpp"
+
+          #include <cassert>
+          #include <cstdint>
+          #include <string>
+
+          struct Point {
+            int32_t x = 1;
+            int32_t y = 2;
+          };
+
+          enum class Color { Red, Green, Blue };
+
+          int main() {
+            static_assert(refl::meta<Point>::count == 2);
+            static_assert(refl::meta<Point>::names[0] == "x");
+            static_assert(refl::enum_to_name(Color::Green) == "Green");
+            Point p{10, 20};
+            int32_t sum = 0;
+            refl::for_each_field(p, [&](const auto& f) { sum += f; });
+            assert(sum == 30);
+            assert(refl::dispatch_by_name(p, "y", [](auto& f) { f = 99; }));
+            assert(p.y == 99);
+            return 0;
+          }
+          EOF
+            /tmp/refl_standalone_check
+          done
+          rm -f /tmp/refl_standalone_check

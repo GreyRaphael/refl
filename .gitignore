@@ -1,0 +1,16 @@
+build/
+build-*/
+.build/
+.build-*/
+cmake-build-*/
+.cache/
+.vscode/
+.idea/
+compile_commands.json
+*.o
+*.obj
+*.user
+*.suo
+*.sln
+*.vcxproj*
+.DS_Store
