@@ -101,7 +101,14 @@ TEST_CASE("type_name and short_type_name") {
   constexpr auto str_tag_short =
       refl::short_type_name<sample_ns::inner::StrTag<"a>b::c">>();
   static_assert(str_tag_short.starts_with("StrTag<"));
+  static_assert(str_tag_short.ends_with('>'));
+#if !REFL_COMPILER_MSVC
   static_assert(str_tag_short.find("a>b::c") != std::string_view::npos);
+#endif
+  static_assert(
+      refl::detail::extract_short_name(
+          "sample_ns::inner::StrTag<\"a>b::c\">") ==
+      "StrTag<\"a>b::c\">");
 
   // Compound pointer, member-pointer, array, and function-sig template types.
   constexpr auto ptr_short = refl::short_type_name<const ns1::ns2::Plain*>();

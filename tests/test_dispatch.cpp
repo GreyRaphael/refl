@@ -179,7 +179,7 @@ TEST_CASE("for_each_field supports all visitor signatures and short-circuiting")
   auto exp_res = refl::for_each_field(
       s, [&](auto&, auto info) -> mini_expected<void, int> {
         ++exp_visited;
-        if (decltype(info)::index == 1) {
+        if constexpr (decltype(info)::index == 1) {
           return mini_unexpected<int>{404};
         }
         return {};
@@ -366,7 +366,7 @@ TEST_CASE("dispatch_by_index_unchecked across N=1,8,9,32,33,40,64 with const & e
 
   auto exp64 = refl::dispatch_by_index(
       b64, 63, [](auto&, auto info) -> mini_expected<void, int> {
-        if (decltype(info)::index == 63) {
+        if constexpr (decltype(info)::index == 63) {
           return mini_unexpected<int>{640};
         }
         return {};
@@ -429,7 +429,7 @@ TEST_CASE("C++23 std::expected<void, E> integration") {
   Sample s{1, 2.0, "std"};
   auto ok = refl::for_each_field(
       s, [](auto&, auto info) -> std::expected<void, std::string> {
-        if (decltype(info)::index == 1) {
+        if constexpr (decltype(info)::index == 1) {
           return std::unexpected<std::string>("bad_field");
         }
         return {};

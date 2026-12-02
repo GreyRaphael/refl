@@ -77,9 +77,9 @@ constexpr std::size_t msvc_clean_length(std::string_view raw) noexcept {
       i = end;
       continue;
     }
-    const std::size_t skip = match_msvc_tag_prefix(raw, i);
-    if (skip > 0) {
-      i += skip - 1;
+    const std::size_t skip_len = match_msvc_tag_prefix(raw, i);
+    if (skip_len > 0) {
+      i += skip_len - 1;
       continue;
     }
     ++len;
@@ -111,9 +111,9 @@ consteval std::array<char, OutLen + 1> strip_msvc_tags(
       i = end;
       continue;
     }
-    const std::size_t skip = match_msvc_tag_prefix(raw, i);
-    if (skip > 0) {
-      i += skip - 1;
+    const std::size_t skip_len = match_msvc_tag_prefix(raw, i);
+    if (skip_len > 0) {
+      i += skip_len - 1;
       continue;
     }
     buf[pos++] = c;

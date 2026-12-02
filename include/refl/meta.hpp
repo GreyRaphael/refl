@@ -531,14 +531,13 @@ struct meta {
     return false;
   }
 
- public:
   template <auto MemberPtr>
-  [[nodiscard]] static consteval std::optional<std::size_t>
-  find_member_index() noexcept {
+  [[nodiscard]] static consteval std::size_t
+  find_member_index_raw() noexcept {
     if constexpr (count == 0 ||
                   !std::is_member_object_pointer_v<
                       std::remove_cvref_t<decltype(MemberPtr)>>) {
-      return std::nullopt;
+      return count;
     }
     else if constexpr (uses_descriptors) {
       constexpr auto matched =
@@ -551,7 +550,7 @@ struct meta {
           return i;
         }
       }
-      return std::nullopt;
+      return count;
     }
     else {
       using ptr_owner = typename member_ptr_traits<
@@ -562,7 +561,7 @@ struct meta {
       constexpr bool compatible_owner = std::same_as<type, ptr_owner>;
 #endif
       if constexpr (!compatible_owner) {
-        return std::nullopt;
+        return count;
       }
       else {
         constexpr std::string_view target = detail::member_ptr_name<MemberPtr>();
@@ -586,8 +585,21 @@ struct meta {
             }
           }
         }
-        return std::nullopt;
+        return count;
       }
+    }
+  }
+
+ public:
+  template <auto MemberPtr>
+  [[nodiscard]] static constexpr std::optional<std::size_t>
+  find_member_index() noexcept {
+    constexpr std::size_t idx = find_member_index_raw<MemberPtr>();
+    if constexpr (idx == count) {
+      return std::nullopt;
+    }
+    else {
+      return idx;
     }
   }
 

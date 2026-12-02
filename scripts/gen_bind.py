@@ -54,6 +54,7 @@ def generate(max_fields: int) -> str:
         "REFL_FORCE_INLINE constexpr decltype(auto) nth_ref(A0& a0,",
         "                                                   Rest&... rest) noexcept {",
         "  if constexpr (I == 0) {",
+        "    ((static_cast<void>(rest)), ...);",
         "    return a0;",
         "  }",
         "  else {",
