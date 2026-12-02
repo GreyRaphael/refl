@@ -108,12 +108,30 @@ consteval std::pair<bool, std::string_view> try_enum_name() noexcept {
   }
 }
 
+template <typename E, E V>
+struct enum_nttp_probe {};
+
+template <typename E, int64_t V>
+concept valid_enum_nttp = requires {
+  typename enum_nttp_probe<E, static_cast<E>(V)>;
+};
+
+template <typename E, int64_t V>
+consteval std::pair<bool, std::string_view> try_enum_name_i64() noexcept {
+  if constexpr (valid_enum_nttp<E, V>) {
+    return try_enum_name<E, static_cast<E>(V)>();
+  }
+  else {
+    return {false, {}};
+  }
+}
+
 template <typename E, int64_t... Is>
 consteval size_t count_valid_enums(
     std::integer_sequence<int64_t, Is...>) noexcept {
   size_t cnt = 0;
   (([&] {
-     if constexpr (try_enum_name<E, static_cast<E>(Is)>().first) {
+     if constexpr (try_enum_name_i64<E, Is>().first) {
        ++cnt;
      }
    })(),
@@ -128,7 +146,7 @@ consteval auto collect_range_enums(
   std::array<enum_entry<E>, N> arr{};
   size_t idx = 0;
   (([&] {
-     constexpr auto res = try_enum_name<E, static_cast<E>(Is)>();
+     constexpr auto res = try_enum_name_i64<E, Is>();
      if constexpr (res.first) {
        arr[idx++] = enum_entry<E>{static_cast<E>(Is), res.second};
      }

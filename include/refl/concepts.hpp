@@ -203,15 +203,16 @@ concept basic_expected_void_shape =
 
 template <typename T>
   requires detail::basic_expected_void_shape<T> &&
+           requires { typename T::unexpected_type; } &&
            (!std::same_as<typename detail::expected_rebind<T, bool>::type,
                           void>) &&
            std::constructible_from<
                typename detail::expected_rebind<T, bool>::type, bool> &&
-           requires(typename T::error_type err) {
-             typename T::unexpected_type;
-             typename detail::expected_rebind<T, bool>::type(
-                 typename T::unexpected_type(std::move(err)));
-           }
+           std::constructible_from<typename T::unexpected_type,
+                                   typename T::error_type> &&
+           std::constructible_from<
+               typename detail::expected_rebind<T, bool>::type,
+               typename T::unexpected_type>
 struct expected_traits<T> {
   static constexpr bool is_expected_void = true;
   using error_type = typename T::error_type;
