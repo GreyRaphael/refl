@@ -6,7 +6,7 @@
 
 #define REFL_VERSION_MAJOR 1
 #define REFL_VERSION_MINOR 1
-#define REFL_VERSION_PATCH 0
+#define REFL_VERSION_PATCH 1
 
 #if defined(_MSVC_LANG)
 #  if _MSVC_LANG < 202002L

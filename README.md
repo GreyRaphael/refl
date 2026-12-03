@@ -142,7 +142,7 @@ include(FetchContent)
 FetchContent_Declare(
   refl
   GIT_REPOSITORY https://github.com/GreyRaphael/refl.git
-  GIT_TAG v1.1.0 # 建议固定到发布标签或 commit SHA
+  GIT_TAG v1.1.1 # 建议固定到发布标签或 commit SHA
 )
 FetchContent_MakeAvailable(refl)
 target_link_libraries(your_app PRIVATE refl::refl)
