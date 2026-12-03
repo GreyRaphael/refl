@@ -90,9 +90,9 @@ consteval bool should_skip_member() noexcept {
   }
 }
 
-template <std::meta::info Member>
-consteval auto extract_member_attrs() noexcept {
-  static constexpr auto anns = annotations_array<Member>();
+template <std::meta::info Target>
+consteval auto extract_attrs() noexcept {
+  static constexpr auto anns = annotations_array<Target>();
   return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
     auto single = []<std::size_t K>() consteval {
       constexpr auto ann = anns[K];
@@ -264,9 +264,42 @@ struct backend_cxx26 {
     return found;
   }
 
+  static consteval auto struct_attrs() noexcept {
+    return extract_attrs<std::meta::dealias(^^type)>();
+  }
+
   template <std::size_t I>
   static consteval auto field_attrs() noexcept {
-    return extract_member_attrs<members[I]>();
+    return extract_attrs<members[I]>();
+  }
+
+  template <auto MemberPtr>
+  static consteval std::size_t find_member_index() noexcept {
+    if constexpr (!std::is_member_object_pointer_v<
+                      std::remove_cvref_t<decltype(MemberPtr)>> ||
+                  MemberPtr == nullptr) {
+      return count;
+    }
+    else {
+      using ptr_owner = typename member_ptr_traits<
+          std::remove_cvref_t<decltype(MemberPtr)>>::owner_type;
+      if constexpr (!std::is_base_of_v<ptr_owner, type>) {
+        return count;
+      }
+      else {
+        constexpr std::meta::info owner_info =
+            std::meta::dealias(^^ptr_owner);
+        constexpr std::string_view target =
+            detail::member_ptr_name<MemberPtr>();
+        for (std::size_t i = 0; i < count; ++i) {
+          if (std::meta::parent_of(members[i]) == owner_info &&
+              std::meta::identifier_of(members[i]) == target) {
+            return i;
+          }
+        }
+        return count;
+      }
+    }
   }
 
   template <std::size_t I>

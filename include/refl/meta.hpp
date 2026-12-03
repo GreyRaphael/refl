@@ -278,7 +278,11 @@ struct meta {
       return detail::get_descriptor_tuple<type>();
     }
     else {
+#if REFL_HAS_CXX26_REFLECTION
+      return auto_backend_t::struct_attrs();
+#else
       return std::tuple<>{};
+#endif
     }
   }
 
@@ -362,7 +366,11 @@ struct meta {
       return reflect_access::attrs<type>();
     }
     else {
+#if REFL_HAS_CXX26_REFLECTION
+      return auto_backend_t::struct_attrs();
+#else
       return std::tuple<>{};
+#endif
     }
   }
 
@@ -575,40 +583,25 @@ struct meta {
       return count;
     }
     else {
+#if REFL_HAS_CXX26_REFLECTION
+      return auto_backend_t::template find_member_index<MemberPtr>();
+#else
       using ptr_owner = typename member_ptr_traits<
           std::remove_cvref_t<decltype(MemberPtr)>>::owner_type;
-#if REFL_HAS_CXX26_REFLECTION
-      constexpr bool compatible_owner = std::is_base_of_v<ptr_owner, type>;
-#else
-      constexpr bool compatible_owner = std::same_as<type, ptr_owner>;
-#endif
-      if constexpr (!compatible_owner) {
+      if constexpr (!std::same_as<type, ptr_owner>) {
         return count;
       }
       else {
         constexpr std::string_view target = detail::member_ptr_name<MemberPtr>();
-        if constexpr (requires { auto_backend_t::raw_field_names(); }) {
-          constexpr auto raw_names = auto_backend_t::raw_field_names();
-          for (std::size_t i = 0; i < count; ++i) {
-            if (raw_names[active_to_raw[i]] == target) {
-              return i;
-            }
-          }
-        }
-        else {
-          constexpr auto raw_names =
-              []<std::size_t... Is>(std::index_sequence<Is...>) {
-                return std::array<std::string_view, count>{
-                    auto_backend_t::template raw_name<active_to_raw[Is]>()...};
-              }(std::make_index_sequence<count>{});
-          for (std::size_t i = 0; i < count; ++i) {
-            if (raw_names[i] == target) {
-              return i;
-            }
+        constexpr auto raw_names = auto_backend_t::raw_field_names();
+        for (std::size_t i = 0; i < count; ++i) {
+          if (raw_names[active_to_raw[i]] == target) {
+            return i;
           }
         }
         return count;
       }
+#endif
     }
   }
 
