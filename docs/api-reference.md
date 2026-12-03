@@ -144,4 +144,4 @@ static_assert(kCodeMap.find(404) == 1);
 
 | 宏 | 放置位置 | 说明 |
 | :--- | :--- | :--- |
-| `REFL_MEMBERS(Type, f1, f2, ...)` | 类内（建议 `private:` 区） | 一行注册最多 `128` 个任意访问权限（`public`/`protected`/`private`/基类）成员；支持类模板与嵌套类 |
+| `REFL_MEMBERS(Type, f1, f2, ...)` | 类内（建议 `private:` 区） | 一行注册最多 `63` 个任意访问权限（`public`/`protected`/`private`/基类）成员（更多可用无宏 `reflect_access`/`meta_config`）；支持类模板与嵌套类 |

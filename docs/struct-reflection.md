@@ -220,7 +220,7 @@ int main() {
 
 核心头 `refl/refl.hpp` 默认**不包含**任何用户宏，保持 100% 无宏风格。如果团队只是想省去类内写 `friend struct refl::reflect_access;` + `refl_fields()` 的 5 行样板代码，可按需额外 `#include "refl/macros.hpp"`（完整示例见 [macro_private_members.cpp](../examples/macro_private_members.cpp)）。
 
-`refl/macros.hpp` 刻意**仅提供 `REFL_MEMBERS(Type, ...)` 这一个公共宏**，底层直接展开为第 3 节的 `refl::reflect_access`（不引入额外数据结构或运行时开销），支持最多 `128` 个字段，也支持类模板（传注入类名如 `Box`）与嵌套类（如 `Inner`）。
+`refl/macros.hpp` 刻意**仅提供 `REFL_MEMBERS(Type, ...)` 这一个公共宏**，底层直接展开为第 3 节的 `refl::reflect_access`（不引入额外数据结构或运行时开销），支持最多 `63` 个字段（更多字段可使用无宏 `refl::reflect_access` / `refl::meta_config<T>`），也支持类模板（传注入类名如 `Box`）与嵌套类（如 `Inner`）。
 
 无论类中同时存在 `public`、`protected` 还是 `private` 成员（或受保护的基类成员），只需要把需要反射的字段统一写进同一行 `REFL_MEMBERS(...)` 即可：
 
