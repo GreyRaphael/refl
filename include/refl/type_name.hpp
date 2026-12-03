@@ -157,33 +157,16 @@ consteval std::string_view raw_sliced_type_name() noexcept {
                    "failed to slice type name from compiler signature");
 }
 
-template <std::size_t Len>
-consteval std::array<char, Len + 1> copy_to_nul_array(
-    std::string_view sv) noexcept {
-  std::array<char, Len + 1> buf{};
-  for (std::size_t i = 0; i < Len; ++i) {
-    buf[i] = sv[i];
-  }
-  buf[Len] = '\0';
-  return buf;
-}
-
-// Pack extracted type names into compact NUL-terminated arrays so runtime
-// .rodata does not retain full __PRETTY_FUNCTION__ / __FUNCSIG__ strings.
-template <typename U>
-struct type_name_storage {
 #if REFL_COMPILER_MSVC
+template <typename U>
+struct msvc_type_name_storage {
   static constexpr std::size_t clean_len =
       msvc_clean_length(raw_sliced_type_name<U>());
   static constexpr auto data =
       strip_msvc_tags<clean_len>(raw_sliced_type_name<U>());
-#else
-  static constexpr std::size_t clean_len = raw_sliced_type_name<U>().size();
-  static constexpr auto data =
-      copy_to_nul_array<clean_len>(raw_sliced_type_name<U>());
-#endif
   static constexpr std::string_view view{data.data(), clean_len};
 };
+#endif
 
 constexpr std::size_t skip_operator_token(std::string_view full, std::size_t i,
                                           std::size_t depth) noexcept {
@@ -283,7 +266,12 @@ constexpr std::string_view extract_short_name(std::string_view full) noexcept {
 
 template <typename T>
 [[nodiscard]] consteval std::string_view type_name() noexcept {
-  return detail::type_name_storage<std::remove_cvref_t<T>>::view;
+  using U = std::remove_cvref_t<T>;
+#if REFL_COMPILER_MSVC
+  return detail::msvc_type_name_storage<U>::view;
+#else
+  return detail::raw_sliced_type_name<U>();
+#endif
 }
 
 template <typename T>

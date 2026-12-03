@@ -221,16 +221,20 @@ consteval std::string_view member_ptr_name() noexcept {
   if constexpr (std::is_member_object_pointer_v<decltype(Ptr)>) {
     return msvc_extract_ptr_name<msvc_wrapped_member_ptr<Ptr>>();
   }
+  else {
 #endif
-  constexpr std::string_view body = slice_sig(
-      raw_nttp_signature<Ptr>(), nttp_sig_bounds,
-      "failed to slice NTTP member signature");
+    constexpr std::string_view body = slice_sig(
+        raw_nttp_signature<Ptr>(), nttp_sig_bounds,
+        "failed to slice NTTP member signature");
 
-  constexpr std::size_t colon_pos = body.rfind("::");
-  constexpr std::string_view tail =
-      (colon_pos == std::string_view::npos) ? body : body.substr(colon_pos + 2);
+    constexpr std::size_t colon_pos = body.rfind("::");
+    constexpr std::string_view tail =
+        (colon_pos == std::string_view::npos) ? body : body.substr(colon_pos + 2);
 
-  return trim_trailing_non_ident(tail);
+    return trim_trailing_non_ident(tail);
+#if REFL_COMPILER_MSVC
+  }
+#endif
 }
 
 constexpr std::string_view normalize_member_name(

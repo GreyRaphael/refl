@@ -558,7 +558,9 @@ struct meta {
                       std::remove_cvref_t<decltype(MemberPtr)>>) {
       return desc_t::member_ptr == MemberPtr;
     }
-    return false;
+    else {
+      return false;
+    }
   }
 
   template <auto MemberPtr>

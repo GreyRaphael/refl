@@ -125,43 +125,49 @@ template <typename E, E V>
 consteval std::pair<bool, std::string_view> try_enum_name() noexcept {
   if constexpr (!enum_sig_bounds.valid) {
     ::refl::detail::consteval_fail(
-        "failed to compute enum signature slice from raw_enum_sig<5>()");
+        "failed to compute enum signature slice from raw_enum_sig");
     return {false, {}};
   }
-  constexpr std::string_view raw = raw_enum_sig<V>();
-  if constexpr (raw.size() < enum_sig_bounds.prefix + enum_sig_bounds.suffix) {
-    return {false, {}};
-  }
-  constexpr std::string_view body = raw.substr(
-      enum_sig_bounds.prefix,
-      raw.size() - enum_sig_bounds.prefix - enum_sig_bounds.suffix);
-  const std::size_t n = body.size();
-  if (n == 0) {
-    return {false, {}};
-  }
-  // Extract the trailing identifier after the final `::` (or the whole body
-  // for unscoped global enumerators) while tolerating `(` / `)` / `<` / `>` in
-  // anonymous namespaces, function-local scopes, and template parameters.
-  std::size_t i = n;
-  while (i > 0) {
-    const char c = body[i - 1];
-    if (is_enum_ident_char(c)) {
-      --i;
-      continue;
+  else {
+    constexpr std::string_view raw = raw_enum_sig<V>();
+    if constexpr (raw.size() < enum_sig_bounds.prefix + enum_sig_bounds.suffix) {
+      return {false, {}};
     }
-    if (c == ':' && i >= 2 && body[i - 2] == ':') {
-      break;
+    else {
+      constexpr std::string_view body = raw.substr(
+          enum_sig_bounds.prefix,
+          raw.size() - enum_sig_bounds.prefix - enum_sig_bounds.suffix);
+      constexpr std::size_t n = body.size();
+      if constexpr (n == 0) {
+        return {false, {}};
+      }
+      else {
+        // Extract the trailing identifier after the final `::` (or the whole
+        // body for unscoped global enumerators) while tolerating `(`/`)`/`<`/`>`
+        // in anonymous namespaces, function-local scopes, and template args.
+        std::size_t i = n;
+        while (i > 0) {
+          const char c = body[i - 1];
+          if (is_enum_ident_char(c)) {
+            --i;
+            continue;
+          }
+          if (c == ':' && i >= 2 && body[i - 2] == ':') {
+            break;
+          }
+          return {false, {}};
+        }
+        const std::string_view tail = body.substr(i);
+        if (tail.empty() || !is_enum_ident_start(tail[0])) {
+          return {false, {}};
+        }
+        if (tail == "true" || tail == "false") {
+          return {false, {}};
+        }
+        return {true, tail};
+      }
     }
-    return {false, {}};
   }
-  const std::string_view tail = body.substr(i);
-  if (tail.empty() || !is_enum_ident_start(tail[0])) {
-    return {false, {}};
-  }
-  if (tail == "true" || tail == "false") {
-    return {false, {}};
-  }
-  return {true, tail};
 }
 
 template <typename E, E V>

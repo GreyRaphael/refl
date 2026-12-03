@@ -6,7 +6,9 @@
 #include <string_view>
 #include <type_traits>
 
-#if __has_include(<expected>)
+#if ((defined(_MSVC_LANG) && _MSVC_LANG >= 202302L) || \
+     (!defined(_MSVC_LANG) && __cplusplus >= 202302L)) && \
+    __has_include(<expected>)
 #  include <expected>
 #endif
 
@@ -193,7 +195,9 @@ TEST_CASE("for_each_field supports all visitor signatures and short-circuiting")
         if constexpr (decltype(info)::index == 1) {
           return mini_unexpected<int>{404};
         }
-        return {};
+        else {
+          return {};
+        }
       });
   CHECK(!exp_res);
   CHECK(exp_res.error() == 404);
@@ -237,7 +241,9 @@ TEST_CASE("for_each_meta works with non-empty and empty structs") {
         if constexpr (decltype(info)::index == 1) {
           return mini_unexpected<int>{7};
         }
-        return {};
+        else {
+          return {};
+        }
       });
   static_assert(std::same_as<decltype(exp_err), mini_expected<void, int>>);
   CHECK(!exp_err);
@@ -446,7 +452,9 @@ TEST_CASE("dispatch_by_index_unchecked across N=1,8,9,32,33,40,64 with const & e
         if constexpr (decltype(info)::index == 63) {
           return mini_unexpected<int>{640};
         }
-        return {};
+        else {
+          return {};
+        }
       });
   CHECK(!exp64);
   CHECK(exp64.error() == 640);
@@ -509,7 +517,9 @@ TEST_CASE("C++23 std::expected<void, E> integration") {
         if constexpr (decltype(info)::index == 1) {
           return std::unexpected<std::string>("bad_field");
         }
-        return {};
+        else {
+          return {};
+        }
       });
   CHECK(!ok);
   CHECK(ok.error() == "bad_field");
@@ -536,7 +546,9 @@ TEST_CASE("C++23 std::expected<void, E> integration") {
         if constexpr (decltype(info)::index == 2) {
           return std::unexpected<std::string>("meta_bad");
         }
-        return {};
+        else {
+          return {};
+        }
       });
   static_assert(std::same_as<decltype(meta_err), std::expected<void, std::string>>);
   CHECK(!meta_err);
