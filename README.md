@@ -29,6 +29,17 @@
 - **macOS**: Apple Clang 15+
 - **Windows**: MSVC 2022 17.8+（需启用 `/std:c++20` 或更高；库自身检测 `_MSVC_LANG` 且 `refl::refl` 不向消费端注入全局编译选项；若反射大型结构体或使用非 ASCII 源码，建议按需在消费端自行启用 `/bigobj`、`/utf-8` 或 `/Zc:__cplusplus`）
 
+## 文档与教程
+
+详细使用教程、API 速查与常见避坑指南请查看 [`docs/`](docs/README.md)：
+
+- [文档导航与 5 分钟快速上手](docs/README.md)
+- [结构体反射与元数据定制教程](docs/struct-reflection.md)（聚合体、`meta_config`、`reflect_access`、自定义属性）
+- [遍历、转换与高性能分发教程](docs/traversal-dispatch.md)（`for_each_field`、`expected` 短路、`dispatch_by_name_with_hint`）
+- [枚举反射教程](docs/enum-reflection.md)（自动探测、`enum_range`、稀疏 `enum_config`）
+- [完整 API 速查手册](docs/api-reference.md)
+- [生产注意事项与最佳实践](docs/pitfalls-and-tips.md)
+
 ## 快速上手
 
 ```cpp
