@@ -46,6 +46,11 @@ enum class CustomNamed {
   High = 2,
 };
 
+enum class EntryConfigured {
+  Alpha = 10,
+  Beta = 20,
+};
+
 enum class EmptyEnum {};
 
 enum class AliasStatus : int {
@@ -200,6 +205,16 @@ struct refl::enum_config<enum_test::CustomNamed> {
   static constexpr std::array entries = {
       std::pair{enum_test::CustomNamed::Low, std::string_view{"LOW"}},
       std::pair{enum_test::CustomNamed::High, std::string_view{"HIGH"}},
+  };
+};
+
+template <>
+struct refl::enum_config<enum_test::EntryConfigured> {
+  static constexpr std::array entries = {
+      refl::enum_entry<enum_test::EntryConfigured>{
+          enum_test::EntryConfigured::Alpha, "alpha"},
+      refl::enum_entry<enum_test::EntryConfigured>{
+          enum_test::EntryConfigured::Beta, "beta"},
   };
 };
 
@@ -395,6 +410,18 @@ TEST_CASE("chunked wide scan (span 257 & 512), hash >12, sparse, and visitors") 
              .has_value());
   CHECK(!refl::name_to_enum<enum_test::CustomNamed>(std::string("Low"))
              .has_value());
+
+  static_assert(refl::enum_count<enum_test::EntryConfigured>() == 2);
+  static_assert(refl::enum_to_name(enum_test::EntryConfigured::Alpha) ==
+                "alpha");
+  static_assert(refl::name_to_enum<enum_test::EntryConfigured>("beta") ==
+                enum_test::EntryConfigured::Beta);
+  std::string ec_joined;
+  refl::for_each_enum<enum_test::EntryConfigured>(
+      [&](enum_test::EntryConfigured, std::string_view name) {
+        ec_joined.append(name).push_back(',');
+      });
+  CHECK(ec_joined == "alpha,beta,");
 
   constexpr auto vals = refl::enum_values<enum_test::Color>();
   constexpr auto names = refl::enum_names<enum_test::Color>();

@@ -43,10 +43,10 @@ namespace refl {
 // Optional user customization for sparse enums or custom enum names:
 //   template <> struct refl::enum_config<MyEnum> {
 //     static constexpr std::array values = { MyEnum::A, MyEnum::B };
-//     // OR:
+//     // OR (supports refl::enum_entry<MyEnum> or std::pair):
 //     // static constexpr std::array entries = {
-//     //   std::pair{MyEnum::A, std::string_view{"alpha"}},
-//     //   std::pair{MyEnum::B, std::string_view{"beta"}}
+//     //   refl::enum_entry<MyEnum>{MyEnum::A, "alpha"},
+//     //   refl::enum_entry<MyEnum>{MyEnum::B, "beta"}
 //     // };
 //   };
 template <typename E>
@@ -74,6 +74,26 @@ concept has_enum_entries = requires { enum_config<E>::entries; };
 
 template <typename E>
 concept has_enum_values = requires { enum_config<E>::values; };
+
+template <typename Entry>
+constexpr auto enum_entry_value(const Entry& e) noexcept {
+  if constexpr (requires { e.value; }) {
+    return e.value;
+  }
+  else {
+    return e.first;
+  }
+}
+
+template <typename Entry>
+constexpr std::string_view enum_entry_name(const Entry& e) noexcept {
+  if constexpr (requires { e.name; }) {
+    return e.name;
+  }
+  else {
+    return e.second;
+  }
+}
 
 inline constexpr std::size_t max_auto_enum_scan_span = 4096;
 inline constexpr std::size_t enum_probe_chunk_size = 64;
@@ -449,7 +469,7 @@ consteval enum_scan_plan compute_enum_scan_plan() noexcept {
     constexpr std::size_t n = std::size(src);
     plan.count = n;
     for (std::size_t i = 0; i < n; ++i) {
-      plan.total_packed_bytes += src[i].second.size();
+      plan.total_packed_bytes += enum_entry_name(src[i]).size();
     }
     return plan;
   }
@@ -502,7 +522,7 @@ struct enum_reflection_cache {
       constexpr auto& src = enum_config<E>::entries;
       std::size_t byte_pos = 0;
       for (std::size_t i = 0; i < count; ++i) {
-        const auto sv = src[i].second;
+        const auto sv = enum_entry_name(src[i]);
         for (std::size_t c = 0; c < sv.size(); ++c) {
           names[byte_pos + c] = sv[c];
         }
@@ -560,9 +580,10 @@ struct enum_reflection_cache {
       constexpr auto& src = enum_config<E>::entries;
       std::size_t byte_pos = 0;
       for (std::size_t i = 0; i < count; ++i) {
-        const std::size_t len = src[i].second.size();
+        const auto sv = enum_entry_name(src[i]);
+        const std::size_t len = sv.size();
         arr[i] = enum_entry<E>{
-            src[i].first,
+            enum_entry_value(src[i]),
             std::string_view(packed_names.data() + byte_pos, len)};
         byte_pos += len;
       }
@@ -842,7 +863,7 @@ template <typename E, typename Visitor>
 constexpr decltype(auto) invoke_enum_visitor(Visitor& visitor,
                                              const enum_entry<E>& entry,
                                              std::size_t index) {
-  if constexpr (std::is_invocable_v<Visitor&, E, std::string_view, size_t>) {
+  if constexpr (std::is_invocable_v<Visitor&, E, std::string_view, std::size_t>) {
     return visitor(entry.value, entry.name, index);
   }
   else if constexpr (std::is_invocable_v<Visitor&, E, std::string_view>) {
