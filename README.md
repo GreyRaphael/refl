@@ -23,6 +23,24 @@
 - **C++26 P2996 实验性预览后端（Preview，默认 `REFL_ENABLE_CXX26=OFF`）**：
   - `include/refl/backend_cxx26.hpp` 提供实验性预览支持（需要支持 P2996 `<meta>` 与 `-freflection` 的试验编译器），支持继承体系基类递归收集、`refl::skip_base` / `refl::skip_base_v`、`[[= ...]]` 注解与 `attr_tag` 统一桥接；生产环境请继续使用默认 C++20+ 后端。
 
+## 适用场景与边界
+
+### 适用场景
+
+- **序列化 / 反序列化**：JSON、YAML、TOML、Protobuf、MsgPack、CSV 及二进制编解码；配合 `dispatch_by_name_with_hint` 与 `expected` 短路可构造高吞吐反序列化路径。
+- **ORM 与数据持久化**：依托 `refl::alias`、自定义 `attr_tag`（如列名/主键/长度约束）与字段遍历，自动完成结构体与 SQL 列映射及 `INSERT` / `SELECT` 语句构建。
+- **配置加载、CLI 参数与环境变量绑定**：用 `attr_tag` 标注 `--flag`、`EnvVar` 与帮助说明，通过 `for_each_meta<T>` 自动生成 `--help` 并通过 `dispatch_by_name` 直接填充配置结构体。
+- **声明式数据校验与 Schema 生成**：结合 `refl::required`、范围/正则等属性标签与 `expected` 短路实现一次遍历校验；也可在无对象实例时由 `for_each_meta<T>` 生成 JSON Schema / OpenAPI / 数据字典。
+- **调试打印、结构化日志、对象 Diff 与敏感字段脱敏**：参考 [`struct_printer.cpp`](examples/struct_printer.cpp)，一套泛型逻辑即可覆盖零手写格式化、日志键值展开、配置热更新字段对比及敏感字段（token/password）自动掩码。
+- **泛型样板消除与局部补丁（Patch / Merge）**：通过 `tie_fields` / `for_each_field` 自动实现通用比较、哈希组合，或结合 `dispatch_by_name_with_hint` 按上游变更键做局部字段覆盖。
+- **GUI 属性面板与游戏/实时仿真工具链**：按 `refl::concepts` 与 `for_each_enum` 自动驱动 Dear ImGui / Qt 编辑器控件生成；兼容 `-fno-exceptions -fno-rtti` 且 Zero-SIOF，适合 ECS 组件与引擎工具。
+- **脚本绑定与 HTTP / RPC 参数映射**：用 `for_each_meta<T>` / `dispatch_by_name` 自动向 Lua / Python 注册字段读写接口，或将 HTTP Query / Form / Header 绑定到强类型请求体。
+- **枚举驱动协议与自动化测试**：用 `enum_to_name` / `name_to_enum` / `for_each_enum` 管理错误码与协议状态表，或基于字段元信息为 Fuzzing / Property-based Testing 自动生成测试输入。
+
+### 不太适合的场景（设计边界）
+
+- **成员函数 / 虚函数动态反射与运行时多态工厂**：`refl` 专注**数据成员与枚举**的零开销编译期反射，不维护全局运行时类注册表与虚方法分发表；如需按类名字符串动态创建多态派生对象或反射调用任意成员方法，需搭配额外的运行时类型注册机制。
+
 ## 编译器基线
 
 - **Linux**: GCC 11+ / Clang 15+
