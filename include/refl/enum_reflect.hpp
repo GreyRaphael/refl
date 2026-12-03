@@ -750,107 +750,6 @@ struct enum_reflection_cache {
   static constexpr static_string_map<count> name_to_index{make_str_entries()};
 };
 
-template <typename Fn>
-struct enum_fn_return_type {
-  using type = void;
-};
-
-template <typename R, typename... Args>
-struct enum_fn_return_type<R (*)(Args...)> {
-  using type = R;
-};
-
-template <typename R, typename... Args>
-struct enum_fn_return_type<R (*)(Args...) noexcept> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...)> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) const> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) noexcept> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) const noexcept> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...)&> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) const&> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) & noexcept> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) const & noexcept> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...)&&> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) const&&> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) && noexcept> {
-  using type = R;
-};
-
-template <typename R, typename C, typename... Args>
-struct enum_fn_return_type<R (C::*)(Args...) const && noexcept> {
-  using type = R;
-};
-
-// Inspect return type of non-template callables without instantiating generic
-// visitor bodies on empty enums (count == 0).
-template <typename Visitor>
-consteval auto non_template_enum_return_identity() noexcept {
-  using V = std::remove_cvref_t<Visitor>;
-  if constexpr (std::is_pointer_v<V> &&
-                std::is_function_v<std::remove_pointer_t<V>>) {
-    return std::type_identity<typename enum_fn_return_type<V>::type>{};
-  }
-  else if constexpr (std::is_function_v<V>) {
-    return std::type_identity<typename enum_fn_return_type<V*>::type>{};
-  }
-  else if constexpr (requires { &V::operator(); }) {
-    return std::type_identity<
-        typename enum_fn_return_type<decltype(&V::operator())>::type>{};
-  }
-  else {
-    return std::type_identity<void>{};
-  }
-}
-
-template <typename DefaultRet, typename Visitor>
-using enum_empty_return_t = std::conditional_t<
-    !std::is_void_v<DefaultRet>, DefaultRet,
-    typename decltype(non_template_enum_return_identity<Visitor>())::type>;
-
 template <typename E, typename Visitor>
 constexpr decltype(auto) invoke_enum_visitor(Visitor& visitor,
                                              const enum_entry<E>& entry,
@@ -957,7 +856,7 @@ constexpr decltype(auto) for_each_enum(Visitor&& visitor) {
   using cache = detail::enum_reflection_cache<Enum>;
   if constexpr (cache::count == 0) {
     (void)visitor;
-    using ret_t = detail::enum_empty_return_t<DefaultRet, Visitor>;
+    using ret_t = detail::empty_return_t<DefaultRet, Visitor>;
     if constexpr (std::same_as<std::remove_cvref_t<ret_t>, bool>) {
       return true;
     }

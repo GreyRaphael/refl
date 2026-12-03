@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string_view>
+#include <type_traits>
 
 #define REFL_VERSION_MAJOR 1
 #define REFL_VERSION_MINOR 0
@@ -111,5 +112,67 @@ struct sig_slice {
   return sig.substr(bounds.prefix,
                     sig.size() - bounds.prefix - bounds.suffix);
 }
+
+template <typename F>
+struct fn_return_type {
+  using type = void;
+};
+
+template <typename R, typename... Args>
+struct fn_return_type<R (*)(Args...)> {
+  using type = R;
+};
+
+template <typename R, typename... Args>
+struct fn_return_type<R (*)(Args...) noexcept> {
+  using type = R;
+};
+
+#define REFL_DETAIL_MEMFN_RET(...)                                             \
+  template <typename R, typename C, typename... Args>                          \
+  struct fn_return_type<R (C::*)(Args...) __VA_ARGS__> {                       \
+    using type = R;                                                            \
+  }
+
+REFL_DETAIL_MEMFN_RET();
+REFL_DETAIL_MEMFN_RET(const);
+REFL_DETAIL_MEMFN_RET(noexcept);
+REFL_DETAIL_MEMFN_RET(const noexcept);
+REFL_DETAIL_MEMFN_RET(&);
+REFL_DETAIL_MEMFN_RET(const &);
+REFL_DETAIL_MEMFN_RET(& noexcept);
+REFL_DETAIL_MEMFN_RET(const & noexcept);
+REFL_DETAIL_MEMFN_RET(&&);
+REFL_DETAIL_MEMFN_RET(const &&);
+REFL_DETAIL_MEMFN_RET(&& noexcept);
+REFL_DETAIL_MEMFN_RET(const && noexcept);
+
+#undef REFL_DETAIL_MEMFN_RET
+
+// Inspect return type of non-template callables without instantiating generic
+// visitor bodies on empty structs or empty enums.
+template <typename Visitor>
+consteval auto non_template_return_identity() noexcept {
+  using V = std::remove_cvref_t<Visitor>;
+  if constexpr (std::is_pointer_v<V> &&
+                std::is_function_v<std::remove_pointer_t<V>>) {
+    return std::type_identity<typename fn_return_type<V>::type>{};
+  }
+  else if constexpr (std::is_function_v<V>) {
+    return std::type_identity<typename fn_return_type<V*>::type>{};
+  }
+  else if constexpr (requires { &V::operator(); }) {
+    return std::type_identity<
+        typename fn_return_type<decltype(&V::operator())>::type>{};
+  }
+  else {
+    return std::type_identity<void>{};
+  }
+}
+
+template <typename DefaultRet, typename Visitor>
+using empty_return_t = std::conditional_t<
+    !std::is_void_v<DefaultRet>, DefaultRet,
+    typename decltype(non_template_return_identity<Visitor>())::type>;
 
 }  // namespace refl::detail
