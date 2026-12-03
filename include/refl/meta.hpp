@@ -223,6 +223,28 @@ using empty_struct_return_t = std::conditional_t<
     !std::is_void_v<DefaultExpected>, DefaultExpected,
     typename decltype(non_template_return_identity<Visitor>())::type>;
 
+// How a visitor's return values drive iteration: all `bool`, all the same
+// `expected<void, E>`-like type (both short-circuit), or anything else (ignored).
+enum class visit_kind { plain, boolean, expected };
+
+template <typename... Rs>
+inline constexpr bool all_return_bool_v =
+    sizeof...(Rs) > 0 && (std::same_as<std::remove_cvref_t<Rs>, bool> && ...);
+
+template <typename... Rs>
+inline constexpr bool all_return_expected_v = false;
+
+template <typename R0, typename... Rs>
+inline constexpr bool all_return_expected_v<R0, Rs...> =
+    expected_void_like<R0> &&
+    (std::same_as<std::remove_cvref_t<R0>, std::remove_cvref_t<Rs>> && ...);
+
+template <typename... Rs>
+inline constexpr visit_kind visit_kind_v =
+    all_return_expected_v<Rs...> ? visit_kind::expected
+    : all_return_bool_v<Rs...>   ? visit_kind::boolean
+                                 : visit_kind::plain;
+
 template <bool IsLvalue, typename Field>
 constexpr auto to_tuple_value(Field& f) {
   if constexpr (std::is_array_v<Field>) {
@@ -621,6 +643,16 @@ struct meta {
   }
 };
 
+namespace detail {
+
+template <typename U, typename Visitor, std::size_t... Is>
+consteval visit_kind meta_visit_kind(std::index_sequence<Is...>) noexcept {
+  return visit_kind_v<decltype(std::declval<Visitor&>()(
+      typename meta<U>::template field_info<Is>{}))...>;
+}
+
+}  // namespace detail
+
 template <typename T>
 inline constexpr std::size_t field_count_v = meta<std::remove_cvref_t<T>>::count;
 
@@ -715,20 +747,33 @@ constexpr decltype(auto) for_each_meta(Visitor&& visitor) {
     }
   }
   else {
-    using first_ret_t =
-        decltype(visitor(typename meta<U>::template field_info<0>{}));
-    if constexpr (std::same_as<std::remove_cvref_t<first_ret_t>, bool>) {
-      return [&]<std::size_t... Is>(std::index_sequence<Is...>) -> bool {
+    constexpr detail::visit_kind kind =
+        detail::meta_visit_kind<U, Visitor>(std::make_index_sequence<N>{});
+    return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+      if constexpr (kind == detail::visit_kind::expected) {
+        using exp_t = std::remove_cvref_t<
+            decltype(visitor(typename meta<U>::template field_info<0>{}))>;
+        exp_t result{};
+        auto step = [&]<std::size_t I>() -> bool {
+          auto r = visitor(typename meta<U>::template field_info<I>{});
+          if (!expected_traits<exp_t>::has_value(r)) {
+            result = std::move(r);
+            return false;
+          }
+          return true;
+        };
+        (step.template operator()<Is>() && ...);
+        return result;
+      }
+      else if constexpr (kind == detail::visit_kind::boolean) {
         return (static_cast<bool>(
                     visitor(typename meta<U>::template field_info<Is>{})) &&
                 ...);
-      }(std::make_index_sequence<N>{});
-    }
-    else {
-      [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+      }
+      else {
         ((void)visitor(typename meta<U>::template field_info<Is>{}), ...);
-      }(std::make_index_sequence<N>{});
-    }
+      }
+    }(std::make_index_sequence<N>{});
   }
 }
 

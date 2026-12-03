@@ -218,6 +218,29 @@ TEST_CASE("for_each_meta works with non-empty and empty structs") {
 
   CHECK(refl::for_each_meta<Sample>([](auto) -> bool { return true; }));
 
+  // expected<void, E> short-circuits on the first error and propagates it.
+  std::size_t exp_visited = 0;
+  auto exp_err = refl::for_each_meta<Sample>(
+      [&](auto info) -> mini_expected<void, int> {
+        ++exp_visited;
+        if constexpr (decltype(info)::index == 1) {
+          return mini_unexpected<int>{7};
+        }
+        return {};
+      });
+  static_assert(std::same_as<decltype(exp_err), mini_expected<void, int>>);
+  CHECK(!exp_err);
+  CHECK(exp_err.error() == 7);
+  CHECK(exp_visited == 2);
+
+  std::size_t exp_all = 0;
+  auto exp_ok = refl::for_each_meta<Sample>([&](auto) -> mini_expected<void, int> {
+    ++exp_all;
+    return {};
+  });
+  CHECK(bool(exp_ok));
+  CHECK(exp_all == 3);
+
   // Empty struct for_each_meta with explicit DefaultRet = bool & non-generic bool
   CHECK(refl::for_each_meta<Empty, bool>([](auto) { return false; }));
   CHECK(refl::for_each_meta<Empty>(NonGenericBoolMetaVisitor{}));
@@ -453,6 +476,17 @@ TEST_CASE("C++23 std::expected<void, E> integration") {
       s, "none", [](auto&) -> std::expected<void, int> { return {}; });
   REQUIRE(disp_miss.has_value());
   CHECK(*disp_miss == false);
+
+  auto meta_err = refl::for_each_meta<Sample>(
+      [](auto info) -> std::expected<void, std::string> {
+        if constexpr (decltype(info)::index == 2) {
+          return std::unexpected<std::string>("meta_bad");
+        }
+        return {};
+      });
+  static_assert(std::same_as<decltype(meta_err), std::expected<void, std::string>>);
+  CHECK(!meta_err);
+  CHECK(meta_err.error() == "meta_bad");
 
   Empty e{};
   auto empty_std_exp = refl::dispatch_by_name<std::expected<void, int>>(
