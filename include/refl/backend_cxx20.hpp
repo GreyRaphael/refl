@@ -206,18 +206,21 @@ template <typename List, std::size_t Count, typename Extra>
 using repeat_probe_type_t =
     typename repeat_probe_type<List, Count, Extra>::type;
 
+// Probe prefix layout: braced B1, unbraced U1, braced B2, unbraced U2, braced
+// B3. Braced entries expand to `{P{}}`, unbraced ones to `P{}`.
 template <typename T, typename B1List, typename U1List, typename B2List,
-          typename U2List>
+          typename U2List, typename B3List>
 struct aggregate_prober;
 
 template <typename T, typename... B1, typename... U1, typename... B2,
-          typename... U2>
+          typename... U2, typename... B3>
 struct aggregate_prober<T, probe_type_list<B1...>, probe_type_list<U1...>,
-                        probe_type_list<B2...>, probe_type_list<U2...>> {
+                        probe_type_list<B2...>, probe_type_list<U2...>,
+                        probe_type_list<B3...>> {
   template <typename Probe>
   static consteval bool can_braced() noexcept {
     return requires {
-      T{{B1{}}..., U1{}..., {B2{}}..., U2{}..., {Probe{}}};
+      T{{B1{}}..., U1{}..., {B2{}}..., U2{}..., {B3{}}..., {Probe{}}};
     };
   }
 
@@ -225,19 +228,21 @@ struct aggregate_prober<T, probe_type_list<B1...>, probe_type_list<U1...>,
   static consteval bool can_braced_smart_n(
       std::index_sequence<Ks...>) noexcept {
     return requires {
-      T{{B1{}}..., U1{}..., {B2{}}..., U2{}...,
+      T{{B1{}}..., U1{}..., {B2{}}..., U2{}..., {B3{}}...,
         {(static_cast<void>(Ks), ubiq_smart{})}...};
     };
   }
 
   static consteval bool can_unbraced() noexcept {
     return requires {
-      T{{B1{}}..., U1{}..., {B2{}}..., U2{}..., ubiq_unbraced_only{}};
+      T{{B1{}}..., U1{}..., {B2{}}..., U2{}..., {B3{}}...,
+        ubiq_unbraced_only{}};
     };
   }
 
   static consteval std::size_t total() noexcept {
-    return sizeof...(B1) + sizeof...(U1) + sizeof...(B2) + sizeof...(U2);
+    return sizeof...(B1) + sizeof...(U1) + sizeof...(B2) + sizeof...(U2) +
+           sizeof...(B3);
   }
 };
 
@@ -300,9 +305,10 @@ using match_braced_probe_t = typename first_braced_probe<
     ubiq_tuple, ubiq_pair, ubiq_container, ubiq_integral, ubiq_nullptr>::type;
 
 template <typename T, typename B1List, typename U1List, typename B2List,
-          typename U2List>
+          typename U2List, typename B3List>
 consteval std::size_t aggregate_field_count_impl() noexcept {
-  using prober = aggregate_prober<T, B1List, U1List, B2List, U2List>;
+  using prober =
+      aggregate_prober<T, B1List, U1List, B2List, U2List, B3List>;
   constexpr std::size_t cur = prober::total();
   if constexpr (cur > max_aggregate_fields) {
     return cur;
@@ -315,12 +321,12 @@ consteval std::size_t aggregate_field_count_impl() noexcept {
                     std::same_as<B2List, probe_type_list<>>) {
         return aggregate_field_count_impl<
             T, repeat_probe_type_t<B1List, k, ubiq_smart>, U1List, B2List,
-            U2List>();
+            U2List, B3List>();
       }
       else {
         return aggregate_field_count_impl<
             T, B1List, U1List, repeat_probe_type_t<B2List, k, ubiq_smart>,
-            U2List>();
+            U2List, B3List>();
       }
     }
     else {
@@ -336,24 +342,24 @@ consteval std::size_t aggregate_field_count_impl() noexcept {
                       std::same_as<B2List, probe_type_list<>>) {
           return aggregate_field_count_impl<
               T, append_probe_type_t<B1List, matched_t>, U1List, B2List,
-              U2List>();
+              U2List, B3List>();
         }
         else {
           return aggregate_field_count_impl<
               T, B1List, U1List, append_probe_type_t<B2List, matched_t>,
-              U2List>();
+              U2List, B3List>();
         }
       }
       else if constexpr (prober::can_unbraced()) {
         if constexpr (std::same_as<B2List, probe_type_list<>>) {
           return aggregate_field_count_impl<
-              T, B1List, append_probe_type_t<U1List, ubiq_unbraced_only>, B2List,
-              U2List>();
+              T, B1List, append_probe_type_t<U1List, ubiq_unbraced_only>,
+              B2List, U2List, B3List>();
         }
         else {
           return aggregate_field_count_impl<
               T, B1List, U1List, B2List,
-              append_probe_type_t<U2List, ubiq_unbraced_only>>();
+              append_probe_type_t<U2List, ubiq_unbraced_only>, B3List>();
         }
       }
       else {
@@ -362,6 +368,8 @@ consteval std::size_t aggregate_field_count_impl() noexcept {
     }
   }
   else {
+    // Braced probes after the second unbraced run go to B3 so they are never
+    // expanded unbraced (which would brace-elide into array members).
     using matched_t = match_braced_probe_t<prober>;
     if constexpr (cur >= max_aggregate_fields) {
       if constexpr (!std::same_as<matched_t, void> || prober::can_unbraced()) {
@@ -371,15 +379,42 @@ consteval std::size_t aggregate_field_count_impl() noexcept {
     }
     else if constexpr (!std::same_as<matched_t, void>) {
       return aggregate_field_count_impl<
-          T, B1List, U1List, B2List, append_probe_type_t<U2List, matched_t>>();
+          T, B1List, U1List, B2List, U2List,
+          append_probe_type_t<B3List, matched_t>>();
     }
     else if constexpr (prober::can_unbraced()) {
-      return aggregate_field_count_impl<
-          T, B1List, U1List, B2List,
-          append_probe_type_t<U2List, ubiq_unbraced_only>>();
+      if constexpr (std::same_as<B3List, probe_type_list<>>) {
+        return aggregate_field_count_impl<
+            T, B1List, U1List, B2List,
+            append_probe_type_t<U2List, ubiq_unbraced_only>, B3List>();
+      }
+      else {
+        static_assert(sizeof(T) == 0,
+                      "unsupported member layout for automatic aggregate "
+                      "reflection; specialize refl::meta_config<T>");
+        return cur;
+      }
     }
     else {
       return cur;
+    }
+  }
+}
+
+// Fast path: `{}` initializes empty, array, aggregate and default-constructible
+// members one-to-one, so the field count is the longest valid `{}` prefix.
+template <typename T, std::size_t Lo, std::size_t Hi>
+consteval std::size_t bsearch_empty_brace_fields() noexcept {
+  if constexpr (Lo >= Hi) {
+    return Lo;
+  }
+  else {
+    constexpr std::size_t Mid = Lo + (Hi - Lo + 1) / 2;
+    if constexpr (empty_brace_probe<T, Mid>::ok) {
+      return bsearch_empty_brace_fields<T, Mid, Hi>();
+    }
+    else {
+      return bsearch_empty_brace_fields<T, Lo, Mid - 1>();
     }
   }
 }
@@ -391,9 +426,20 @@ consteval std::size_t aggregate_field_count() noexcept {
     return 0;
   }
   else {
-    return aggregate_field_count_impl<
-        U, probe_type_list<>, probe_type_list<>, probe_type_list<>,
-        probe_type_list<>>();
+    constexpr std::size_t k =
+        bsearch_empty_brace_fields<U, 0, max_aggregate_fields + 1>();
+    // A further member that `{}` rejects (explicit or missing default
+    // constructor) needs the slower probe-based counter.
+    if constexpr (k > max_aggregate_fields ||
+                  !empty_brace_probe<U, k>::template has_more<
+                      ubiq_unbraced_only>) {
+      return k;
+    }
+    else {
+      return aggregate_field_count_impl<
+          U, probe_type_list<>, probe_type_list<>, probe_type_list<>,
+          probe_type_list<>, probe_type_list<>>();
+    }
   }
 }
 

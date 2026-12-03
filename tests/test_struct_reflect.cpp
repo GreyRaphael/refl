@@ -226,6 +226,39 @@ struct WithNonMovableExplicit {
   int second;
 };
 
+struct InterleavedEmptyAndArray {
+  EmptyTagA e1;
+  int a;
+  EmptyTagB e2;
+  int arr[3];
+  int tail;
+};
+
+struct ExplicitDefault {
+  explicit ExplicitDefault() = default;
+  int v{3};
+};
+
+struct WithExplicitDefault {
+  ExplicitDefault e1;
+  int a;
+  EmptyTagA e2;
+  int arr[3];
+  int tail;
+};
+
+struct NoDefaultMember {
+  explicit NoDefaultMember(int v) : v_(v) {}
+  int v_;
+};
+
+struct WithNoDefaultMember {
+  int a;
+  NoDefaultMember m{7};
+  int arr[2];
+  int tail;
+};
+
 struct SiofProbe {
   inline static int ctors = 0;
   inline static int dtors = 0;
@@ -389,6 +422,29 @@ TEST_CASE("empty, constexpr, and tricky empty-member/non-movable aggregates") {
   CHECK(refl::name_of(outer, outer.inner) == "inner");
   CHECK(!refl::find_field_index(outer, outer.inner.first).has_value());
   CHECK(refl::name_of(outer, outer.inner.first).empty());
+}
+
+TEST_CASE("empty members interleaved with arrays and non-default members") {
+  using I = refl::meta<struct_test::InterleavedEmptyAndArray>;
+  static_assert(I::count == 5);
+  static_assert(I::names[0] == "e1");
+  static_assert(I::names[2] == "e2");
+  static_assert(I::names[3] == "arr");
+  static_assert(I::names[4] == "tail");
+  struct_test::InterleavedEmptyAndArray ia{{}, 1, {}, {2, 3, 4}, 5};
+  CHECK(refl::get<"arr">(ia)[2] == 4);
+  CHECK(refl::get<4>(ia) == 5);
+
+  using E = refl::meta<struct_test::WithExplicitDefault>;
+  static_assert(E::count == 5);
+  static_assert(E::names[0] == "e1");
+  static_assert(E::names[3] == "arr");
+  static_assert(E::names[4] == "tail");
+
+  using N = refl::meta<struct_test::WithNoDefaultMember>;
+  static_assert(N::count == 4);
+  static_assert(N::names[1] == "m");
+  static_assert(N::names[3] == "tail");
 }
 
 TEST_CASE("complex 19-field aggregate, keyword escaping, and array to_tuple") {

@@ -154,6 +154,32 @@ def generate(max_fields: int) -> str:
 
     lines.extend([
         "",
+        "// Counts how many leading members `T{{}, {}, ...}` initializes one-to-one.",
+        "template <typename T, std::size_t N>",
+        "struct empty_brace_probe;",
+        "",
+        "template <typename T>",
+        "struct empty_brace_probe<T, 0> {",
+        "  static constexpr bool ok = requires { T{}; };",
+        "  template <typename Extra>",
+        "  static constexpr bool has_more = requires { T{Extra{}}; };",
+        "};",
+        "",
+        "#define REFL_DEFINE_EMPTY_BRACE_PROBE(N, ...)                              \\",
+        "  template <typename T>                                                    \\",
+        "  struct empty_brace_probe<T, N> {                                         \\",
+        "    static constexpr bool ok = requires { T{__VA_ARGS__}; };               \\",
+        "    template <typename Extra>                                              \\",
+        "    static constexpr bool has_more = requires { T{__VA_ARGS__, Extra{}}; }; \\",
+        "  }",
+        "",
+    ])
+    for n in range(1, max_fields + 2):
+        lines.append(f"REFL_DEFINE_EMPTY_BRACE_PROBE({n}, {', '.join(['{}'] * n)});")
+
+    lines.extend([
+        "",
+        "#undef REFL_DEFINE_EMPTY_BRACE_PROBE",
         "#undef REFL_DEFINE_OBJECT_BINDER",
         "#undef REFL_BIND_EXTRACT_DECL",
         "#if !REFL_COMPILER_MSVC",
