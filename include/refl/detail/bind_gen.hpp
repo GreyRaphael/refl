@@ -5,11 +5,14 @@
 #include <cstddef>
 #include <memory>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
 #include "refl/config.hpp"
+
+#if REFL_COMPILER_MSVC
+#  include <tuple>
+#endif
 
 namespace refl::detail {
 
@@ -30,10 +33,12 @@ make_field_type_list(Args&&...) noexcept {
   return {};
 }
 
+#if REFL_COMPILER_MSVC
 template <typename... Args>
 constexpr auto make_ptr_tuple(Args&... refs) noexcept {
   return std::tuple{std::addressof(refs)...};
 }
+#endif
 
 template <std::size_t I, typename A0, typename... Rest>
   requires(I < 16)
@@ -64,8 +69,9 @@ struct object_binder;
 
 template <typename T>
 struct object_binder<T, 0> {
+#if REFL_COMPILER_MSVC
   static constexpr auto to_ptr_tuple(T&) noexcept { return std::tuple<>{}; }
-  static constexpr auto to_ref_tuple(T&) noexcept { return std::tuple<>{}; }
+#endif
   static constexpr field_type_list<> field_types(T&) noexcept { return {}; }
   template <typename Visitor>
   REFL_FORCE_INLINE static constexpr decltype(auto) visit(
@@ -81,6 +87,7 @@ struct object_binder<T, 0> {
 };
 
 #if !REFL_COMPILER_MSVC
+#  define REFL_BIND_PTR_TUPLE_DECL(...)
 #  define REFL_BIND_EXTRACT_ARG(f)                                           \
     Extractor::template name<member_ptr_box{std::addressof(f)}>()
 #  define REFL_BIND_FE_1(M, x) M(x)
@@ -218,20 +225,18 @@ struct object_binder<T, 0> {
       return {REFL_BIND_FE_##N(REFL_BIND_EXTRACT_ARG, __VA_ARGS__)};         \
     }
 #else
+#  define REFL_BIND_PTR_TUPLE_DECL(...)                                      \
+    static constexpr auto to_ptr_tuple(T& obj) noexcept {                    \
+      auto& [__VA_ARGS__] = obj;                                             \
+      return make_ptr_tuple(__VA_ARGS__);                                    \
+    }
 #  define REFL_BIND_EXTRACT_DECL(N, ...)
 #endif
 
 #define REFL_DEFINE_OBJECT_BINDER(N, ...)                                  \
   template <typename T>                                                      \
   struct object_binder<T, N> {                                               \
-    static constexpr auto to_ptr_tuple(T& obj) noexcept {                    \
-      auto& [__VA_ARGS__] = obj;                                             \
-      return make_ptr_tuple(__VA_ARGS__);                                    \
-    }                                                                        \
-    static constexpr auto to_ref_tuple(T& obj) noexcept {                    \
-      auto& [__VA_ARGS__] = obj;                                             \
-      return std::tie(__VA_ARGS__);                                          \
-    }                                                                        \
+    REFL_BIND_PTR_TUPLE_DECL(__VA_ARGS__)                                    \
     static constexpr auto field_types(T& obj) noexcept {                     \
       auto& [__VA_ARGS__] = obj;                                             \
       return make_field_type_list(__VA_ARGS__);                              \
@@ -532,6 +537,7 @@ REFL_DEFINE_EMPTY_BRACE_PROBE(129, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {
 #undef REFL_DEFINE_EMPTY_BRACE_PROBE
 #undef REFL_DEFINE_OBJECT_BINDER
 #undef REFL_BIND_EXTRACT_DECL
+#undef REFL_BIND_PTR_TUPLE_DECL
 #if !REFL_COMPILER_MSVC
 #  undef REFL_BIND_FE_128
 #  undef REFL_BIND_FE_127
