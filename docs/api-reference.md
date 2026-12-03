@@ -135,3 +135,13 @@ static_assert(kCodeMap.find(404) == 1);
 - 平台/编译器检测宏（互斥）：`REFL_COMPILER_MSVC`、`REFL_COMPILER_CLANG`、`REFL_COMPILER_GCC`、`REFL_OS_WINDOWS`、`REFL_OS_MACOS`、`REFL_OS_LINUX`。
 - 预览开关：`REFL_HAS_CXX26_REFLECTION`（默认 `0`；开启 `REFL_ENABLE_CXX26=ON` 且编译器支持 P2996 `<meta>` 时为 `1`）。
 - C++26 预览 trait：`refl::allow_private_reflection_v<T>`（默认 `false` 遵守访问控制，显式置 `true` 时使用 `access_context::unchecked()` 发现非公有成员）。
+
+---
+
+## 8. 可选宏语法糖（`refl/macros.hpp`）
+
+需显式 `#include "refl/macros.hpp"`（不被 `refl/refl.hpp` 默认引入）；底层直接展开为 `refl::reflect_access`，刻意仅暴露单个公共宏（若需字段别名、`required`、自定义属性或类外非侵入配置，请使用无宏的 `refl::meta_config<T>` 或 `refl::reflect_access`）：
+
+| 宏 | 放置位置 | 说明 |
+| :--- | :--- | :--- |
+| `REFL_MEMBERS(Type, f1, f2, ...)` | 类内（建议 `private:` 区） | 一行注册最多 `128` 个任意访问权限（`public`/`protected`/`private`/基类）成员；支持类模板与嵌套类 |

@@ -216,7 +216,63 @@ int main() {
 
 ---
 
-## 4. 显式排除反射：`refl::is_reflect_excluded_v<T>`
+## 4. 可选宏方案：`refl/macros.hpp`（唯一宏 `REFL_MEMBERS`）
+
+核心头 `refl/refl.hpp` 默认**不包含**任何用户宏，保持 100% 无宏风格。如果团队只是想省去类内写 `friend struct refl::reflect_access;` + `refl_fields()` 的 5 行样板代码，可按需额外 `#include "refl/macros.hpp"`（完整示例见 [macro_private_members.cpp](../examples/macro_private_members.cpp)）。
+
+`refl/macros.hpp` 刻意**仅提供 `REFL_MEMBERS(Type, ...)` 这一个公共宏**，底层直接展开为第 3 节的 `refl::reflect_access`（不引入额外数据结构或运行时开销），支持最多 `128` 个字段，也支持类模板（传注入类名如 `Box`）与嵌套类（如 `Inner`）。
+
+无论类中同时存在 `public`、`protected` 还是 `private` 成员（或受保护的基类成员），只需要把需要反射的字段统一写进同一行 `REFL_MEMBERS(...)` 即可：
+
+```cpp
+#include <cassert>
+#include <string>
+#include "refl/macros.hpp"
+#include "refl/refl.hpp"
+
+class Account {
+ public:
+  int id{0};          // public 字段
+  std::string tag{};  // public 字段
+  bool is_dirty() const noexcept { return dirty_; }
+
+ protected:
+  int level_{1};      // protected 字段
+
+ private:
+  std::string name_{};  // private 字段
+  bool dirty_{false};   // 内部状态：不想反射，直接不列即可
+
+  // 建议放在 private 区，避免把 refl_fields() 暴露成类的公有接口
+  REFL_MEMBERS(Account, id, tag, level_, name_)
+};
+
+int main() {
+  static_assert(refl::field_count_v<Account> == 4);
+  static_assert(refl::field_name<Account, 0>() == "id");
+  static_assert(refl::field_name<Account, 2>() == "level_");
+  static_assert(refl::field_name<Account, 3>() == "name_");
+  static_assert(!refl::find_field_index<Account>("dirty_").has_value());
+
+  Account acc{};
+  refl::get<"id">(acc) = 42;
+  refl::get<"level_">(acc) = 3;
+  refl::get<"name_">(acc) = "alice";
+  assert(refl::get<"id">(acc) == 42 && refl::get<"name_">(acc) == "alice" &&
+         !acc.is_dirty());
+}
+```
+
+### 使用 `REFL_MEMBERS` 的 4 个注意点
+
+1. **须把要反射的 `public` 成员一并列出**：在 C++20 中，类只要包含非公有数据成员或用户自定义构造，就不再是聚合体，无法再通过结构化绑定自动发现 `public` 成员；需要反射哪些字段，就统一在 `REFL_MEMBERS` 中列出哪些。
+2. **未列出成员天然被跳过**：如上例中的 `dirty_`（或 `std::mutex` 等内部状态），只要不写进 `REFL_MEMBERS`，就不会进入反射元数据，无需额外写 `refl::skip`。
+3. **顺序与模板类名**：遍历（`for_each_field`）与下标（`get<I>`）顺序按 `REFL_MEMBERS` 所列顺序生效；用于类模板内部时，第 1 参数直接写注入类名（如 `template <typename T> class Box { ... REFL_MEMBERS(Box, label_, value_) };`）。
+4. **字段名保留原标识符；进阶需求用无宏接口**：`name_` 默认反射出 `"name_"`（仅剥离关键字转义前缀 `___`）；如果需要字段别名（`refl::alias`）、`refl::required`、自定义属性标签、覆盖结构体名或完全非侵入式类外配置，请直接使用第 2 节的 `refl::meta_config<T>` 或第 3 节的无宏 `refl::reflect_access`。
+
+---
+
+## 5. 显式排除反射：`refl::is_reflect_excluded_v<T>`
 
 当某个聚合体类型属于特定包装器（需要交由自定义编解码器处理），或者包含 C++20 结构化绑定无法探测的成员（如位域、匿名联合体）时，可以显式排除：
 
@@ -236,7 +292,7 @@ static_assert(!refl::reflectable<Flags>);
 
 ---
 
-## 5. 注意事项
+## 6. 注意事项
 
 1. **优先级顺序**：`meta_config<T>` > `reflect_access`（侵入式） > 自动反射（C++20 聚合体 / C++26 P2996）。如果对一个聚合体特化了 `meta_config<T>`，将完全按 `meta_config<T>` 的字段列表生效。
 2. **禁止空成员指针**：`refl::field<MemberPtr>()` 在约束层强制 `MemberPtr != nullptr`；传入空成员指针将直接被 SFINAE / 编译期拒绝。

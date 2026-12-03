@@ -99,9 +99,11 @@ jobs:
           if [ "${{ matrix.os }}" = "windows-2022" ]; then
             ./.build/${{ matrix.build_type || 'Release' }}/basic_usage.exe
             ./.build/${{ matrix.build_type || 'Release' }}/struct_printer.exe
+            ./.build/${{ matrix.build_type || 'Release' }}/macro_private_members.exe
           else
             ./.build/basic_usage
             ./.build/struct_printer
+            ./.build/macro_private_members
           fi
 
       - name: Benchmark Smoke Run

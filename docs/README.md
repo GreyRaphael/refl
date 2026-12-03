@@ -9,7 +9,7 @@
 | 你想做什么 | 推荐阅读 |
 | :--- | :--- |
 | 刚接触 `refl`，5 分钟跑通第一个例子 | 本页下方 **5 分钟快速上手** + [basic_usage.cpp](../examples/basic_usage.cpp) |
-| 反射聚合体、非聚合体、私有成员，配置别名/跳过/必填与自定义属性 | [结构体反射与元数据定制](struct-reflection.md) |
+| 反射聚合体、非聚合体、私有成员（无宏 / 可选宏 `refl/macros.hpp`）与自定义属性 | [结构体反射与元数据定制](struct-reflection.md) + [macro_private_members.cpp](../examples/macro_private_members.cpp) |
 | 遍历字段、自定义验证/反序列化分发、接入 `expected` 错误传播 | [遍历、转换与高性能分发](traversal-dispatch.md) |
 | 枚举转字符串、字符串转枚举、稀疏枚举与范围配置 | [枚举反射教程](enum-reflection.md) |
 | 查阅某个函数/类型/宏的精确签名与行为 | [完整 API 速查手册](api-reference.md) |

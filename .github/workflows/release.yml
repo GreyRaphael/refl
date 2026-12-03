@@ -71,6 +71,7 @@ jobs:
           ctest --test-dir .build --output-on-failure
           ./.build/basic_usage
           ./.build/struct_printer
+          ./.build/macro_private_members
 
           tmpdir=$(mktemp -d "${{ runner.temp }}/refl_release.XXXXXX")
           trap 'rm -rf "$tmpdir"' EXIT

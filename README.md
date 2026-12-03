@@ -34,7 +34,7 @@
 详细使用教程、API 速查与常见避坑指南请查看 [`docs/`](docs/README.md)：
 
 - [文档导航与 5 分钟快速上手](docs/README.md)
-- [结构体反射与元数据定制教程](docs/struct-reflection.md)（聚合体、`meta_config`、`reflect_access`、自定义属性）
+- [结构体反射与元数据定制教程](docs/struct-reflection.md)（聚合体、`meta_config`、`reflect_access`、可选宏 `refl/macros.hpp`、自定义属性）
 - [遍历、转换与高性能分发教程](docs/traversal-dispatch.md)（`for_each_field`、`expected` 短路、`dispatch_by_name_with_hint`）
 - [枚举反射教程](docs/enum-reflection.md)（自动探测、`enum_range`、稀疏 `enum_config`）
 - [完整 API 速查手册](docs/api-reference.md)
@@ -88,6 +88,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ./build/basic_usage
 ./build/struct_printer
+./build/macro_private_members
 ./build/bench_dispatch
 ```
 
