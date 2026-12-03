@@ -5,7 +5,7 @@
 #include <type_traits>
 
 #define REFL_VERSION_MAJOR 1
-#define REFL_VERSION_MINOR 0
+#define REFL_VERSION_MINOR 1
 #define REFL_VERSION_PATCH 0
 
 #if defined(_MSVC_LANG)
