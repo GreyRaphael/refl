@@ -4,16 +4,20 @@
 #define REFL_VERSION_MINOR 1
 #define REFL_VERSION_PATCH 0
 
-#if defined(_MSC_VER)
-#  define REFL_COMPILER_MSVC 1
+#if defined(_MSVC_LANG)
 #  if _MSVC_LANG < 202002L
-#    error "refl requires C++20 or later (pass /std:c++20 /Zc:__cplusplus)"
+#    error "refl requires C++20 or later (pass /std:c++20)"
 #  endif
+#elif __cplusplus < 202002L
+#  error "refl requires C++20 or later"
+#endif
+
+// Keep REFL_COMPILER_MSVC mutually exclusive with REFL_COMPILER_CLANG so
+// clang-cl takes Clang's __PRETTY_FUNCTION__ and NTTP code paths.
+#if defined(_MSC_VER) && !defined(__clang__)
+#  define REFL_COMPILER_MSVC 1
 #else
 #  define REFL_COMPILER_MSVC 0
-#  if __cplusplus < 202002L
-#    error "refl requires C++20 or later"
-#  endif
 #endif
 
 #if defined(__clang__)
