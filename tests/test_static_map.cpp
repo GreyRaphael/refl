@@ -178,6 +178,14 @@ TEST_CASE("static_int_map dense, sparse, density threshold, extremes and sort") 
   static_assert(empty_int_map.empty());
   static_assert(!empty_int_map.find(1).has_value());
 
+  static constexpr refl::static_int_map<int, 0, 0, std::uint8_t> empty_u8{};
+  static_assert(empty_u8.empty());
+  static_assert(empty_u8.size() == 0);
+  static_assert(!empty_u8.find(0).has_value());
+  static constexpr refl::static_int_map<int, 0, 0, std::uint16_t> empty_u16{};
+  static_assert(empty_u16.empty());
+  static_assert(!empty_u16.find(42).has_value());
+
   static constexpr std::array<refl::int_map_entry<int>, 1> single_entries{{
       {42, 7},
   }};

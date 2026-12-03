@@ -447,6 +447,8 @@ class static_int_map {
   static constexpr bool is_dense = (DenseSize > 0);
   static constexpr SlotT empty_slot = std::numeric_limits<SlotT>::max();
   using storage_key_t = detail::int_storage_key_t<KeyT>;
+  static_assert(sizeof(storage_key_t) <= sizeof(std::uint64_t),
+                "static_int_map key exceeds 64-bit limit");
 
   consteval explicit static_int_map(
       std::array<int_map_entry<KeyT>, N> entries) {
@@ -473,6 +475,11 @@ class static_int_map {
     }
     else {
       for (std::size_t i = 0; i < N; ++i) {
+        if (entries[i].value >
+            static_cast<std::size_t>(std::numeric_limits<SlotT>::max())) {
+          ::refl::detail::consteval_fail(
+              "value overflows sparse slot type in static_int_map");
+        }
         sparse_keys_[i] = detail::to_storage_key(entries[i].key);
         sparse_values_[i] = static_cast<SlotT>(entries[i].value);
       }
@@ -530,8 +537,8 @@ class static_int_map {
       dense_table_{};
 };
 
-template <typename KeyT>
-class static_int_map<KeyT, 0, 0, std::uint32_t> {
+template <typename KeyT, typename SlotT>
+class static_int_map<KeyT, 0, 0, SlotT> {
  public:
   static constexpr bool is_dense = false;
 
