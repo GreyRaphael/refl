@@ -13,7 +13,8 @@ namespace refl {
 
 template <auto MemberPtr, typename... Attrs>
   requires std::is_member_object_pointer_v<
-      std::remove_cvref_t<decltype(MemberPtr)>>
+               std::remove_cvref_t<decltype(MemberPtr)>> &&
+           (MemberPtr != nullptr)
 struct field_descriptor;
 
 namespace detail {
@@ -252,7 +253,8 @@ constexpr std::string_view normalize_member_name(
 
 template <auto MemberPtr, typename... Attrs>
   requires std::is_member_object_pointer_v<
-      std::remove_cvref_t<decltype(MemberPtr)>>
+               std::remove_cvref_t<decltype(MemberPtr)>> &&
+           (MemberPtr != nullptr)
 struct field_descriptor {
   using owner_type = typename member_ptr_traits<
       std::remove_cvref_t<decltype(MemberPtr)>>::owner_type;
@@ -284,7 +286,8 @@ struct field_descriptor {
 
 template <auto MemberPtr, typename... Attrs>
   requires std::is_member_object_pointer_v<
-      std::remove_cvref_t<decltype(MemberPtr)>>
+               std::remove_cvref_t<decltype(MemberPtr)>> &&
+           (MemberPtr != nullptr)
 [[nodiscard]] consteval auto field(Attrs... attrs) noexcept {
   return field_descriptor<MemberPtr, Attrs...>{std::tuple<Attrs...>{attrs...}};
 }

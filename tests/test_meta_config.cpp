@@ -383,6 +383,9 @@ TEST_CASE("member pointer owner matching and negative concept checks") {
   static_assert(![]<typename T>() {
     return requires { refl::field<&T::fn>(); };
   }.template operator()<cfg_test::WithMemberFn>());
+  static_assert(![]<auto Ptr>() {
+    return requires { refl::field<Ptr>(); };
+  }.template operator()<static_cast<int cfg_test::OtherType::*>(nullptr)>());
   static_assert(!refl::has_meta_config<cfg_test::BadTupleConfig>);
   static_assert(!refl::reflectable<cfg_test::BadTupleConfig>);
   static_assert(!refl::has_intrusive_name<cfg_test::BadStringNameIntrusive>);
