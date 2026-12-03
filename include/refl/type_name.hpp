@@ -46,6 +46,18 @@ constexpr std::size_t skip_quoted_literal(std::string_view sv, std::size_t i,
   return sv.size() - 1;
 }
 
+constexpr std::size_t skip_backtick_quoted(std::string_view sv,
+                                           std::size_t i) noexcept {
+  ++i;
+  while (i < sv.size()) {
+    if (sv[i] == '\'') {
+      return i;
+    }
+    ++i;
+  }
+  return sv.size() - 1;
+}
+
 constexpr std::size_t match_msvc_tag_prefix(std::string_view sv,
                                             std::size_t i) noexcept {
   if (i > 0 && is_type_ident_char(sv[i - 1])) {
@@ -64,6 +76,12 @@ constexpr std::size_t msvc_clean_length(std::string_view raw) noexcept {
   std::size_t len = 0;
   for (std::size_t i = 0; i < raw.size(); ++i) {
     const char c = raw[i];
+    if (c == '`') {
+      const std::size_t end = skip_backtick_quoted(raw, i);
+      len += end - i + 1;
+      i = end;
+      continue;
+    }
     if (c == '"') {
       const std::size_t end = skip_quoted_literal(raw, i, '"');
       len += end - i + 1;
@@ -94,6 +112,14 @@ consteval std::array<char, OutLen + 1> strip_msvc_tags(
   std::size_t pos = 0;
   for (std::size_t i = 0; i < raw.size(); ++i) {
     const char c = raw[i];
+    if (c == '`') {
+      const std::size_t end = skip_backtick_quoted(raw, i);
+      for (std::size_t k = i; k <= end; ++k) {
+        buf[pos++] = raw[k];
+      }
+      i = end;
+      continue;
+    }
     if (c == '"') {
       const std::size_t end = skip_quoted_literal(raw, i, '"');
       for (std::size_t k = i; k <= end; ++k) {
@@ -122,36 +148,42 @@ consteval std::array<char, OutLen + 1> strip_msvc_tags(
   return buf;
 }
 
+inline constexpr sig_slice type_sig_bounds = compute_sig_slice(
+    raw_type_signature<int>(), raw_type_signature<double>(), "int", "double");
+
 template <typename U>
 consteval std::string_view raw_sliced_type_name() noexcept {
-  constexpr std::string_view s = raw_type_signature<int>();
-  constexpr std::size_t p = s.find("int");
-  if constexpr (p == std::string_view::npos || s.size() < p + 3) {
-    consteval_fail("failed to locate sample type in compiler signature");
-    return {};
-  }
-  else {
-    constexpr std::size_t suf = s.size() - p - 3;
-    constexpr std::string_view cur = raw_type_signature<U>();
-    if constexpr (cur.size() < p + suf) {
-      consteval_fail("failed to slice type name from compiler signature");
-      return {};
-    }
-    else {
-      return cur.substr(p, cur.size() - p - suf);
-    }
-  }
+  return slice_sig(raw_type_signature<U>(), type_sig_bounds,
+                   "failed to slice type name from compiler signature");
 }
 
-#if REFL_COMPILER_MSVC
+template <std::size_t Len>
+consteval std::array<char, Len + 1> copy_to_nul_array(
+    std::string_view sv) noexcept {
+  std::array<char, Len + 1> buf{};
+  for (std::size_t i = 0; i < Len; ++i) {
+    buf[i] = sv[i];
+  }
+  buf[Len] = '\0';
+  return buf;
+}
+
+// Pack extracted type names into compact NUL-terminated arrays so runtime
+// .rodata does not retain full __PRETTY_FUNCTION__ / __FUNCSIG__ strings.
 template <typename U>
-struct msvc_type_name_storage {
-  static constexpr std::string_view raw = raw_sliced_type_name<U>();
-  static constexpr std::size_t clean_len = msvc_clean_length(raw);
-  static constexpr auto data = strip_msvc_tags<clean_len>(raw);
+struct type_name_storage {
+#if REFL_COMPILER_MSVC
+  static constexpr std::size_t clean_len =
+      msvc_clean_length(raw_sliced_type_name<U>());
+  static constexpr auto data =
+      strip_msvc_tags<clean_len>(raw_sliced_type_name<U>());
+#else
+  static constexpr std::size_t clean_len = raw_sliced_type_name<U>().size();
+  static constexpr auto data =
+      copy_to_nul_array<clean_len>(raw_sliced_type_name<U>());
+#endif
   static constexpr std::string_view view{data.data(), clean_len};
 };
-#endif
 
 constexpr std::size_t skip_operator_token(std::string_view full, std::size_t i,
                                           std::size_t depth) noexcept {
@@ -204,6 +236,10 @@ constexpr std::string_view extract_short_name(std::string_view full) noexcept {
 
   for (std::size_t i = 0; i < full.size(); ++i) {
     const char c = full[i];
+    if (c == '`') {
+      i = skip_backtick_quoted(full, i);
+      continue;
+    }
     if (c == '"') {
       i = skip_quoted_literal(full, i, '"');
       continue;
@@ -247,12 +283,7 @@ constexpr std::string_view extract_short_name(std::string_view full) noexcept {
 
 template <typename T>
 [[nodiscard]] consteval std::string_view type_name() noexcept {
-  using U = std::remove_cvref_t<T>;
-#if REFL_COMPILER_MSVC
-  return detail::msvc_type_name_storage<U>::view;
-#else
-  return detail::raw_sliced_type_name<U>();
-#endif
+  return detail::type_name_storage<std::remove_cvref_t<T>>::view;
 }
 
 template <typename T>

@@ -14,7 +14,7 @@ struct fixed_string {
   char data[N]{};
 
   constexpr fixed_string() = default;
-  constexpr fixed_string(const char (&str)[N]) noexcept {
+  consteval fixed_string(const char (&str)[N]) noexcept {
     if (str[N - 1] != '\0') {
       detail::consteval_fail("fixed_string requires null terminator");
     }

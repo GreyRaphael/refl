@@ -109,6 +109,11 @@ TEST_CASE("type_name and short_type_name") {
       refl::detail::extract_short_name(
           "sample_ns::inner::StrTag<\"a>b::c\">") ==
       "StrTag<\"a>b::c\">");
+  static_assert(
+      refl::detail::extract_short_name("`anonymous namespace'::Foo") == "Foo");
+  static_assert(
+      refl::detail::extract_short_name(
+          "`void __cdecl foo(void)'::`2'::LocalStruct") == "LocalStruct");
 
   // Compound pointer, member-pointer, array, and function-sig template types.
   constexpr auto ptr_short = refl::short_type_name<const ns1::ns2::Plain*>();

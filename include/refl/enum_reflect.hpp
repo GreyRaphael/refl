@@ -110,22 +110,8 @@ consteval std::string_view raw_enum_sig() noexcept {
 #endif
 }
 
-struct enum_sig_slice {
-  std::size_t prefix{};
-  std::size_t suffix{};
-  bool valid{};
-};
-
-consteval enum_sig_slice compute_enum_sig_slice() noexcept {
-  const std::string_view sample = raw_enum_sig<5>();
-  const std::size_t pos = sample.find('5');
-  if (pos == std::string_view::npos) {
-    return {0, 0, false};
-  }
-  return {pos, sample.size() - pos - 1, true};
-}
-
-inline constexpr enum_sig_slice enum_sig_bounds = compute_enum_sig_slice();
+inline constexpr sig_slice enum_sig_bounds = compute_sig_slice(
+    raw_enum_sig<0>(), raw_enum_sig<1>(), "0", "1");
 
 constexpr bool is_enum_ident_start(char c) noexcept {
   return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');

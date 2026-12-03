@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <string_view>
+
 #define REFL_VERSION_MAJOR 0
 #define REFL_VERSION_MINOR 1
 #define REFL_VERSION_PATCH 0
@@ -72,5 +75,41 @@ namespace refl::detail {
 
 // Intentionally non-constexpr so calling it in consteval contexts fails compilation.
 inline void consteval_fail(const char*) noexcept {}
+
+struct sig_slice {
+  std::size_t prefix{};
+  std::size_t suffix{};
+  bool valid{};
+};
+
+// Derives compiler-signature prefix/suffix lengths by diffing two probe calls,
+// avoiding fragile substring searches for probe tokens inside type/namespace names.
+[[nodiscard]] consteval sig_slice compute_sig_slice(
+    std::string_view a, std::string_view b, std::string_view expect_a,
+    std::string_view expect_b) noexcept {
+  std::size_t p = 0;
+  const std::size_t min_len = a.size() < b.size() ? a.size() : b.size();
+  while (p < min_len && a[p] == b[p]) {
+    ++p;
+  }
+  std::size_t s = 0;
+  while (s < min_len - p && a[a.size() - 1 - s] == b[b.size() - 1 - s]) {
+    ++s;
+  }
+  const bool ok = (a.size() >= p + s) && (b.size() >= p + s) &&
+                  (a.substr(p, a.size() - p - s) == expect_a) &&
+                  (b.substr(p, b.size() - p - s) == expect_b);
+  return {p, s, ok};
+}
+
+[[nodiscard]] consteval std::string_view slice_sig(
+    std::string_view sig, sig_slice bounds, const char* err_msg) noexcept {
+  if (!bounds.valid || sig.size() < bounds.prefix + bounds.suffix) {
+    consteval_fail(err_msg);
+    return {};
+  }
+  return sig.substr(bounds.prefix,
+                    sig.size() - bounds.prefix - bounds.suffix);
+}
 
 }  // namespace refl::detail

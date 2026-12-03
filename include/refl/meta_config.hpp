@@ -212,6 +212,9 @@ consteval std::string_view msvc_extract_ptr_name() noexcept {
 }
 #endif
 
+inline constexpr sig_slice nttp_sig_bounds = compute_sig_slice(
+    raw_nttp_signature<0>(), raw_nttp_signature<1>(), "0", "1");
+
 template <auto Ptr>
 consteval std::string_view member_ptr_name() noexcept {
 #if REFL_COMPILER_MSVC
@@ -219,20 +222,9 @@ consteval std::string_view member_ptr_name() noexcept {
     return msvc_extract_ptr_name<msvc_wrapped_member_ptr<Ptr>>();
   }
 #endif
-  constexpr std::string_view sample = raw_nttp_signature<0>();
-  constexpr std::size_t prefix_len = sample.find('0');
-  if constexpr (prefix_len == std::string_view::npos) {
-    ::refl::detail::consteval_fail("failed to locate NTTP sample marker");
-    return {};
-  }
-  constexpr std::size_t suffix_len = sample.size() - prefix_len - 1;
-  constexpr std::string_view raw = raw_nttp_signature<Ptr>();
-  if constexpr (raw.size() < prefix_len + suffix_len) {
-    ::refl::detail::consteval_fail("failed to slice NTTP member signature");
-    return {};
-  }
-  constexpr std::string_view body =
-      raw.substr(prefix_len, raw.size() - prefix_len - suffix_len);
+  constexpr std::string_view body = slice_sig(
+      raw_nttp_signature<Ptr>(), nttp_sig_bounds,
+      "failed to slice NTTP member signature");
 
   constexpr std::size_t colon_pos = body.rfind("::");
   constexpr std::string_view tail =
