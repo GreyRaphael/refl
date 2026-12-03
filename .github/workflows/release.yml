@@ -172,7 +172,7 @@ jobs:
                   out.append("")
 
           out.append("## 📦 快速集成\n")
-          out.append("- **直接拷贝头文件**：下载下方附件 `refl-" + tag + "-headers.tar.gz`（或 `.zip`），解压至目标目录（如 `third_party/`，内含 `refl/`、`LICENSE`、`README.md`），将该目录加入头文件搜索路径即可 `#include \"refl/refl.hpp\"` 使用；")
+          out.append("- **直接拷贝头文件**：下载下方附件 `refl-" + tag + "-headers.tar.gz`（或 `.zip`），解压后将 `third_party` 加入头文件搜索路径即可 `#include \"refl/refl.hpp\"` 使用；")
           out.append("- **CMake 子目录 / FetchContent**：")
           out.append("```cmake")
           out.append("add_subdirectory(refl)")
@@ -189,8 +189,8 @@ jobs:
       - name: Package Header-Only Bundle
         run: |
           TAG="${GITHUB_REF_NAME}"
-          mkdir -p "dist/${TAG}"
-          cp -r include/refl "dist/${TAG}/"
+          mkdir -p "dist/${TAG}/third_party"
+          cp -r include/refl "dist/${TAG}/third_party/"
           cp README.md LICENSE "dist/${TAG}/"
           tar -czf "refl-${TAG}-headers.tar.gz" -C "dist/${TAG}" .
           (cd "dist/${TAG}" && zip -rq "../../refl-${TAG}-headers.zip" .)
