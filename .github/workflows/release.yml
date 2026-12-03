@@ -20,6 +20,49 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Verify Version Consistency
+        run: |
+          python3 - <<'PYEOF'
+          import os, re, sys
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
+          if not m:
+              sys.exit(f"Tag '{tag}' must match vMAJOR.MINOR.PATCH")
+          tag_ver = tuple(int(g) for g in m.groups())
+
+          cmake_txt = Path("CMakeLists.txt").read_text(encoding="utf-8")
+          cm = re.search(
+              r"project\s*\(\s*refl\s+VERSION\s+(\d+)\.(\d+)\.(\d+)\b",
+              cmake_txt,
+          )
+          if not cm:
+              sys.exit("Failed to find project(refl VERSION ...) in CMakeLists.txt")
+          cmake_ver = tuple(int(g) for g in cm.groups())
+
+          cfg_txt = Path("include/refl/config.hpp").read_text(encoding="utf-8")
+
+          def macro_ver(name):
+              mm = re.search(rf"#\s*define\s+{name}\s+(\d+)\b", cfg_txt)
+              if not mm:
+                  sys.exit(f"Failed to find {name} in include/refl/config.hpp")
+              return int(mm.group(1))
+
+          hdr_ver = (
+              macro_ver("REFL_VERSION_MAJOR"),
+              macro_ver("REFL_VERSION_MINOR"),
+              macro_ver("REFL_VERSION_PATCH"),
+          )
+
+          if not (tag_ver == cmake_ver == hdr_ver):
+              sys.exit(
+                  f"Version mismatch: tag={tag_ver}, "
+                  f"CMakeLists.txt={cmake_ver}, config.hpp={hdr_ver}"
+              )
+          print(f"Verified version consistency: v{'.'.join(map(str, tag_ver))}")
+          PYEOF
+
       - name: Verify Build and Tests
         run: |
           python3 scripts/gen_bind.py --check
@@ -27,6 +70,45 @@ jobs:
           cmake --build .build -j 4
           ctest --test-dir .build --output-on-failure
           ./.build/basic_usage
+          ./.build/struct_printer
+
+          tmpdir=$(mktemp -d "${{ runner.temp }}/refl_release.XXXXXX")
+          trap 'rm -rf "$tmpdir"' EXIT
+
+          cxx="${CXX:-g++}"
+          for std in c++20 c++23; do
+            while IFS= read -r hdr; do
+              rel="${hdr#include/}"
+              printf '#include "%s"\n' "$rel" > "${tmpdir}/hdr.cpp"
+              "${cxx}" -std=${std} -fsyntax-only \
+                -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror \
+                -Iinclude "${tmpdir}/hdr.cpp"
+            done < <(find include/refl -name '*.hpp' | sort)
+          done
+
+          cmake -S . -B "${tmpdir}/stage" \
+            -DREFL_BUILD_TESTS=OFF -DREFL_BUILD_EXAMPLES=OFF
+          cmake --install "${tmpdir}/stage" --prefix "${tmpdir}/prefix"
+          mkdir -p "${tmpdir}/pkg_consumer"
+          cat <<'EOF' > "${tmpdir}/pkg_consumer/CMakeLists.txt"
+          cmake_minimum_required(VERSION 3.20)
+          project(refl_pkg_consumer LANGUAGES CXX)
+          find_package(refl CONFIG REQUIRED)
+          add_executable(pkg_app main.cpp)
+          target_link_libraries(pkg_app PRIVATE refl::refl)
+          EOF
+          cat <<'EOF' > "${tmpdir}/pkg_consumer/main.cpp"
+          #include "refl/refl.hpp"
+          struct Item { int id; };
+          int main() {
+            Item it{42};
+            return refl::get<"id">(it) == 42 ? 0 : 1;
+          }
+          EOF
+          cmake -S "${tmpdir}/pkg_consumer" -B "${tmpdir}/pkg_consumer/build" \
+            -DCMAKE_PREFIX_PATH="${tmpdir}/prefix" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "${tmpdir}/pkg_consumer/build" -j 4
+          "${tmpdir}/pkg_consumer/build/pkg_app"
 
       - name: Generate Chinese Changelog
         id: changelog

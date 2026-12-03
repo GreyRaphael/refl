@@ -40,10 +40,10 @@ jobs:
             cxx: clang++
             benchmarks: "ON"
             standalone_check: true
-          - name: Linux Clang -fno-exceptions
+          - name: Linux Clang -fno-exceptions -fno-rtti
             os: ubuntu-latest
             cxx: clang++
-            cxx_flags: "-fno-exceptions"
+            cxx_flags: "-fno-exceptions -fno-rtti"
           - name: Linux GCC ASan+UBSan
             os: ubuntu-latest
             cxx: g++
@@ -56,10 +56,8 @@ jobs:
             sanitizers: "ON"
           - name: macOS Apple Clang Release
             os: macos-latest
-            werror: "OFF"
           - name: Windows VS2022 Release
             os: windows-2022
-            werror: "OFF"
 
     steps:
       - name: Checkout
@@ -123,7 +121,7 @@ jobs:
               rel="${hdr#include/}"
               printf '#include "%s"\n' "$rel" > "${tmpdir}/hdr.cpp"
               ${{ matrix.cxx }} -std=${std} -fsyntax-only \
-                -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror \
+                -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror \
                 -Iinclude "${tmpdir}/hdr.cpp"
             done < <(find include/refl -name '*.hpp' | sort)
           done
@@ -144,6 +142,9 @@ jobs:
           add_subdirectory("${REFL_SOURCE_DIR}" refl_sub)
           if(TARGET test_dispatch OR TARGET basic_usage)
             message(FATAL_ERROR "refl dev targets must remain disabled when consumed as subproject")
+          endif()
+          if(REFL_INSTALL)
+            message(FATAL_ERROR "REFL_INSTALL must default to OFF when consumed as subproject")
           endif()
           add_executable(consumer_app main.cpp)
           target_link_libraries(consumer_app PRIVATE refl::refl)
@@ -167,3 +168,76 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build "${tmpdir}/consumer/build" -j 4
           "${tmpdir}/consumer/build/consumer_app"
+
+          CXX="${{ matrix.cxx }}" cmake -S . -B "${tmpdir}/stage" \
+            -DREFL_BUILD_TESTS=OFF -DREFL_BUILD_EXAMPLES=OFF
+          cmake --install "${tmpdir}/stage" --prefix "${tmpdir}/prefix"
+          mkdir -p "${tmpdir}/pkg_consumer"
+          cat <<'EOF' > "${tmpdir}/pkg_consumer/CMakeLists.txt"
+          cmake_minimum_required(VERSION 3.20)
+          project(refl_pkg_consumer LANGUAGES CXX)
+          find_package(refl CONFIG REQUIRED)
+          add_executable(pkg_app main.cpp)
+          target_link_libraries(pkg_app PRIVATE refl::refl)
+          target_compile_options(pkg_app PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror)
+          EOF
+          cp "${tmpdir}/consumer/main.cpp" "${tmpdir}/pkg_consumer/main.cpp"
+          CXX="${{ matrix.cxx }}" cmake \
+            -S "${tmpdir}/pkg_consumer" -B "${tmpdir}/pkg_consumer/build" \
+            -DCMAKE_PREFIX_PATH="${tmpdir}/prefix" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "${tmpdir}/pkg_consumer/build" -j 4
+          "${tmpdir}/pkg_consumer/build/pkg_app"
+
+          expect_compile_fail() {
+            local name="$1"
+            local src="${tmpdir}/neg_${name}.cpp"
+            cat > "$src"
+            if ${{ matrix.cxx }} -std=c++20 -fsyntax-only -Iinclude "$src" >/dev/null 2>&1; then
+              echo "ERROR: negative compile test '${name}' unexpectedly compiled" >&2
+              return 1
+            fi
+          }
+
+          expect_compile_fail non_reflectable_int <<'EOF'
+          #include "refl/refl.hpp"
+          int main() { return static_cast<int>(refl::meta<int>::count); }
+          EOF
+
+          expect_compile_fail dup_field_alias <<'EOF'
+          #include "refl/refl.hpp"
+          #include <tuple>
+          struct Dup { int a; int b; };
+          template <> struct refl::meta_config<Dup> {
+            static constexpr auto fields = std::make_tuple(
+                refl::field<&Dup::a>(refl::alias<"same">),
+                refl::field<&Dup::b>(refl::alias<"same">));
+          };
+          int main() { return refl::find_field_index<Dup>("same").has_value() ? 1 : 0; }
+          EOF
+
+          expect_compile_fail dup_attr_alias <<'EOF'
+          #include "refl/refl.hpp"
+          #include <tuple>
+          struct DupAttr { int a; };
+          template <> struct refl::meta_config<DupAttr> {
+            static constexpr auto fields = std::make_tuple(
+                refl::field<&DupAttr::a>(refl::alias<"x">, refl::alias<"y">));
+          };
+          int main() { return refl::field_name<DupAttr, 0>().empty() ? 1 : 0; }
+          EOF
+
+          expect_compile_fail null_member_ptr <<'EOF'
+          #include "refl/refl.hpp"
+          struct NullPtrS { int a; };
+          int main() {
+            constexpr auto f = refl::field<static_cast<int NullPtrS::*>(nullptr)>();
+            (void)f;
+            return 0;
+          }
+          EOF
+
+          expect_compile_fail missing_index_of <<'EOF'
+          #include "refl/refl.hpp"
+          struct MissingS { int a; };
+          int main() { return static_cast<int>(refl::index_of<MissingS, "nope">()); }
+          EOF
