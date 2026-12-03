@@ -59,6 +59,17 @@ struct mini_expected<void, E> {
 
 struct Empty {};
 
+struct BoolFirst {
+  bool flag{true};
+  int count{42};
+  std::string tag{"ok"};
+};
+
+struct AllBools {
+  bool a{true};
+  bool b{false};
+};
+
 struct Sample {
   int a{1};
   double b{2.5};
@@ -328,6 +339,49 @@ TEST_CASE("dispatch_by_index, dispatch_by_name, bool propagation and hint") {
     }
   });
   CHECK(read_a == 77);
+}
+
+TEST_CASE("return protocol is derived from all fields, not just the first") {
+  BoolFirst s;
+  auto echo = [](auto& f) { return f; };
+
+  // Heterogeneous returns (bool, int, string) are treated as plain visitors.
+  CHECK(refl::dispatch_by_name(s, "count", echo));
+  CHECK(refl::dispatch_by_name(s, "flag", echo));
+  CHECK(refl::dispatch_by_name(s, "tag", echo));
+  CHECK(!refl::dispatch_by_name(s, "missing", echo));
+  CHECK(refl::dispatch_by_index(s, 1, echo));
+  CHECK(!refl::dispatch_by_index(s, 3, echo));
+  std::size_t hint = 0;
+  CHECK(refl::dispatch_by_name_with_hint(s, "count", hint, echo));
+  CHECK(hint == 2);
+  CHECK(!refl::dispatch_by_name_with_hint(s, "missing", hint, echo));
+  std::size_t visited = 0;
+  refl::for_each_field(s, [&](auto& f) {
+    ++visited;
+    return f;
+  });
+  CHECK(visited == 3);
+
+  // A bool visitor that is only bool for the first field must not short-circuit.
+  std::size_t first_only_bool = 0;
+  refl::for_each_field(s, [&](auto& f) {
+    ++first_only_bool;
+    if constexpr (std::same_as<std::remove_cvref_t<decltype(f)>, bool>) {
+      return false;
+    }
+    else {
+      return 1;
+    }
+  });
+  CHECK(first_only_bool == 3);
+
+  // Reference-returning bool visitors still follow the bool protocol.
+  AllBools ab;
+  CHECK(refl::dispatch_by_name(ab, "a", [](auto& f) -> bool& { return f; }));
+  CHECK(!refl::dispatch_by_name(ab, "b", [](auto& f) -> bool& { return f; }));
+  CHECK(!refl::dispatch_by_name(ab, "c", [](auto& f) -> bool& { return f; }));
+  CHECK(!refl::for_each_field(ab, [](auto& f) -> bool& { return f; }));
 }
 
 TEST_CASE("dispatch_by_index_unchecked across N=1,8,9,32,33,40,64 with const & expected") {

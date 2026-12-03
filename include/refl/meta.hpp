@@ -651,6 +651,20 @@ consteval visit_kind meta_visit_kind(std::index_sequence<Is...>) noexcept {
       typename meta<U>::template field_info<Is>{}))...>;
 }
 
+template <typename T, typename Obj, typename Visitor, std::size_t I>
+using field_ret_t = decltype(invoke_visitor<T>(
+    std::declval<Visitor&>(), meta<T>::template get<I>(std::declval<Obj&>()),
+    typename meta<T>::template field_info<I>{}));
+
+template <typename T, typename Obj, typename Visitor, std::size_t... Is>
+consteval visit_kind field_visit_kind(std::index_sequence<Is...>) noexcept {
+  return visit_kind_v<field_ret_t<T, Obj, Visitor, Is>...>;
+}
+
+template <typename T, typename Obj, typename Visitor>
+inline constexpr visit_kind field_visit_kind_v = field_visit_kind<T, Obj, Visitor>(
+    std::make_index_sequence<meta<T>::count>{});
+
 }  // namespace detail
 
 template <typename T>
@@ -799,12 +813,11 @@ REFL_FORCE_INLINE constexpr decltype(auto) for_each_field(Obj&& obj,
     }
   }
   else {
-    using first_ret_t = decltype(detail::invoke_visitor<T>(
-        visitor, meta<T>::template get<0>(obj),
-        typename meta<T>::template field_info<0>{}));
+    constexpr detail::visit_kind kind =
+        detail::field_visit_kind_v<T, Obj, Visitor>;
 
-    if constexpr (expected_void_like<first_ret_t>) {
-      using exp_t = std::remove_cvref_t<first_ret_t>;
+    if constexpr (kind == detail::visit_kind::expected) {
+      using exp_t = std::remove_cvref_t<detail::field_ret_t<T, Obj, Visitor, 0>>;
       exp_t result{};
       meta<T>::visit_fields(obj, [&](auto&... fields) {
         [&]<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -823,7 +836,7 @@ REFL_FORCE_INLINE constexpr decltype(auto) for_each_field(Obj&& obj,
       });
       return result;
     }
-    else if constexpr (std::same_as<std::remove_cvref_t<first_ret_t>, bool>) {
+    else if constexpr (kind == detail::visit_kind::boolean) {
       bool ok = true;
       meta<T>::visit_fields(obj, [&](auto&... fields) {
         [&]<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -1038,11 +1051,8 @@ template <typename T, typename Obj, typename Visitor>
 inline constexpr auto dispatch_miss_result(Obj& obj, Visitor& visitor) {
   (void)obj;
   (void)visitor;
-  using ret_t = decltype(invoke_visitor<T>(
-      visitor, meta<T>::template get<0>(obj),
-      typename meta<T>::template field_info<0>{}));
-  if constexpr (expected_void_like<ret_t>) {
-    using exp_t = std::remove_cvref_t<ret_t>;
+  if constexpr (field_visit_kind_v<T, Obj, Visitor> == visit_kind::expected) {
+    using exp_t = std::remove_cvref_t<field_ret_t<T, Obj, Visitor, 0>>;
     return expected_traits<exp_t>::make_value(false);
   }
   else {
@@ -1050,30 +1060,40 @@ inline constexpr auto dispatch_miss_result(Obj& obj, Visitor& visitor) {
   }
 }
 
+// Adapts a visitor to return exactly `Ret` for every field so that
+// `dispatch_by_index_unchecked` sees one return type regardless of the
+// per-field types the user visitor produces.
+template <typename T, typename Ret, typename Visitor>
+constexpr auto uniform_visitor(Visitor& visitor) noexcept {
+  return [&visitor](auto& field, auto info) -> Ret {
+    if constexpr (std::is_void_v<Ret>) {
+      (void)invoke_visitor<T>(visitor, field, info);
+    }
+    else {
+      return static_cast<Ret>(invoke_visitor<T>(visitor, field, info));
+    }
+  };
+}
+
 template <typename T, typename Obj, typename Visitor>
 inline constexpr auto dispatch_found_index(Obj& obj, std::size_t idx,
                                            Visitor&& visitor) {
-  using ret_t = decltype(invoke_visitor<T>(
-      visitor, meta<T>::template get<0>(obj),
-      typename meta<T>::template field_info<0>{}));
-  if constexpr (expected_void_like<ret_t>) {
-    using exp_t = std::remove_cvref_t<ret_t>;
-    auto r = dispatch_by_index_unchecked(obj, idx,
-                                         std::forward<Visitor>(visitor));
+  constexpr visit_kind kind = field_visit_kind_v<T, Obj, Visitor>;
+  if constexpr (kind == visit_kind::expected) {
+    using exp_t = std::remove_cvref_t<field_ret_t<T, Obj, Visitor, 0>>;
+    auto r = dispatch_by_index_unchecked(
+        obj, idx, uniform_visitor<T, exp_t>(visitor));
     if (!expected_traits<exp_t>::has_value(r)) {
       return expected_traits<exp_t>::make_error(std::move(r).error());
     }
     return expected_traits<exp_t>::make_value(true);
   }
-  else if constexpr (std::same_as<std::remove_cvref_t<ret_t>, bool>) {
-    return static_cast<bool>(
-        dispatch_by_index_unchecked(obj, idx, std::forward<Visitor>(visitor)));
+  else if constexpr (kind == visit_kind::boolean) {
+    return dispatch_by_index_unchecked(obj, idx,
+                                       uniform_visitor<T, bool>(visitor));
   }
   else {
-    auto void_visitor = [&](auto& f, auto info) -> void {
-      (void)invoke_visitor<T>(visitor, f, info);
-    };
-    dispatch_by_index_unchecked(obj, idx, void_visitor);
+    dispatch_by_index_unchecked(obj, idx, uniform_visitor<T, void>(visitor));
     return true;
   }
 }
