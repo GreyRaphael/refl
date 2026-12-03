@@ -163,18 +163,24 @@ struct ubiq_base_of {
   template <typename Base>
     requires(!std::same_as<std::remove_cvref_t<Base>, Derived> &&
              std::is_base_of_v<std::remove_cvref_t<Base>, Derived>)
-  operator Base();
+  operator Base() const;
 };
 
 struct ubiq_nothing {};
 
+// An aggregate has a base class iff its first initializer can be a base-class
+// subobject: `{ubiq_base_of{}}` is accepted while an unrelated `ubiq_nothing`
+// is not. Bases with unconstrained converting constructors accept both, and
+// then neither probe can tell, so both lvalues are passed as `const&`.
 template <typename T>
 concept has_aggregate_base =
     std::is_aggregate_v<std::remove_cvref_t<T>> &&
-    !requires { std::remove_cvref_t<T>{ubiq_nothing{}}; } &&
-    requires {
-      std::remove_cvref_t<T>{ubiq_base_of<std::remove_cvref_t<T>>{}};
-    };
+    (requires {
+      std::remove_cvref_t<T>{std::declval<const ubiq_nothing&>()};
+    } != requires {
+      std::remove_cvref_t<T>{
+          std::declval<const ubiq_base_of<std::remove_cvref_t<T>>&>()};
+    });
 
 template <typename... Ts>
 struct probe_type_list {};

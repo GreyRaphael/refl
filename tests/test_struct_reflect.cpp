@@ -226,6 +226,54 @@ struct WithNonMovableExplicit {
   int second;
 };
 
+// Bases/members with unconstrained converting constructors must not confuse
+// base-class detection.
+struct AnyCtor {
+  AnyCtor() = default;
+  template <typename U>
+  AnyCtor(U&&) {}
+};
+
+struct AnyConstRefCtor {
+  AnyConstRefCtor() = default;
+  template <typename U>
+  AnyConstRefCtor(const U&) {}
+};
+
+struct AnyByValCtor {
+  AnyByValCtor() = default;
+  template <typename U>
+  AnyByValCtor(U) {}
+};
+
+struct ExplicitAnyCtor {
+  ExplicitAnyCtor() = default;
+  template <typename U>
+  explicit ExplicitAnyCtor(U&&) {}
+};
+
+struct DerivedAnyCtor : AnyCtor {
+  int x;
+};
+struct DerivedAnyConstRef : AnyConstRefCtor {
+  int x;
+};
+struct DerivedAnyByVal : AnyByValCtor {
+  int x;
+};
+struct DerivedExplicitAny : ExplicitAnyCtor {
+  int x;
+};
+
+struct HasAnyCtorMember {
+  AnyCtor m;
+  int x;
+};
+struct HasAnyConstRefMember {
+  AnyConstRefCtor m;
+  int x;
+};
+
 struct InterleavedEmptyAndArray {
   EmptyTagA e1;
   int a;
@@ -342,6 +390,14 @@ TEST_CASE("non-reflectable exclusions and SFINAE safety") {
 
   static_assert(!refl::reflectable<struct_test::DerivedEmpty>);
   static_assert(!refl::reflectable<struct_test::DerivedNonEmpty>);
+  static_assert(!refl::reflectable<struct_test::DerivedAnyCtor>);
+  static_assert(!refl::reflectable<struct_test::DerivedAnyConstRef>);
+  static_assert(!refl::reflectable<struct_test::DerivedAnyByVal>);
+  static_assert(!refl::reflectable<struct_test::DerivedExplicitAny>);
+  static_assert(refl::reflectable<struct_test::HasAnyCtorMember>);
+  static_assert(refl::field_count_v<struct_test::HasAnyCtorMember> == 2);
+  static_assert(refl::reflectable<struct_test::HasAnyConstRefMember>);
+  static_assert(refl::field_count_v<struct_test::HasAnyConstRefMember> == 2);
   static_assert(!refl::reflectable<struct_test::Fields129>);
   static_assert(!refl::reflectable<volatile struct_test::VolStruct>);
   static_assert(!refl::reflectable<struct_test::PlainUnion>);
