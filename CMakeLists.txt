@@ -14,6 +14,7 @@ option(REFL_BUILD_BENCHMARKS  "Build refl benchmarks" OFF)
 option(REFL_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(REFL_ENABLE_CXX26      "Enable experimental C++26 P2996 reflection preview flags" OFF)
 option(REFL_WERROR            "Treat compiler warnings as errors in refl dev targets" OFF)
+option(REFL_INSTALL           "Generate install target for refl" ${REFL_IS_TOP_LEVEL})
 
 # 2. Core header-only library
 add_library(refl INTERFACE)
@@ -30,6 +31,36 @@ if(REFL_ENABLE_CXX26)
     endif()
 else()
     target_compile_features(refl INTERFACE cxx_std_20)
+endif()
+
+if(REFL_INSTALL)
+    include(GNUInstallDirs)
+    include(CMakePackageConfigHelpers)
+
+    install(TARGETS refl EXPORT reflTargets)
+    install(DIRECTORY include/refl DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(EXPORT reflTargets
+        FILE reflTargets.cmake
+        NAMESPACE refl::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/refl"
+    )
+
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/reflConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/reflConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/refl"
+    )
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/reflConfigVersion.cmake"
+        VERSION "${PROJECT_VERSION}"
+        COMPATIBILITY SameMajorVersion
+        ARCH_INDEPENDENT
+    )
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/reflConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/reflConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/refl"
+    )
 endif()
 
 if(NOT (REFL_BUILD_TESTS OR REFL_BUILD_EXAMPLES OR REFL_BUILD_BENCHMARKS))

@@ -118,4 +118,16 @@ FetchContent_MakeAvailable(refl)
 target_link_libraries(your_app PRIVATE refl::refl)
 ```
 
-作为子项目引入时，`REFL_BUILD_TESTS` 与 `REFL_BUILD_EXAMPLES` 自动默认为 `OFF`；也可以直接把 `include` 加入头文件搜索路径零 CMake 引入 `#include "refl/refl.hpp"`。
+方式三 — 安装后使用 `find_package`：
+
+```bash
+cmake -S . -B build -DREFL_BUILD_TESTS=OFF -DREFL_BUILD_EXAMPLES=OFF
+cmake --install build --prefix /your/install/prefix
+```
+
+```cmake
+find_package(refl CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE refl::refl)
+```
+
+作为子项目引入时，`REFL_BUILD_TESTS`、`REFL_BUILD_EXAMPLES` 与 `REFL_INSTALL` 自动默认为 `OFF`；也可以直接把 `include` 加入头文件搜索路径零 CMake 引入 `#include "refl/refl.hpp"`。
