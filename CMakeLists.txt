@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(refl VERSION 0.1.0 LANGUAGES CXX)
+project(refl VERSION 1.0.0 LANGUAGES CXX)
 
 # 1. Build options
 string(COMPARE EQUAL "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}" REFL_IS_TOP_LEVEL)
