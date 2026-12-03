@@ -153,28 +153,27 @@ constexpr std::string_view trim_trailing_non_ident(
   return sv.substr(0, len);
 }
 
-#if REFL_COMPILER_MSVC
-template <typename Ptr>
-struct msvc_member_ptr_box {
-  Ptr ptr;
-};
-
-template <typename Ptr>
-msvc_member_ptr_box(Ptr) -> msvc_member_ptr_box<Ptr>;
-
+// Zero-SIOF compile-time member address source: initializes `dummy` (never
+// `value`), so T's constructor and destructor never run at runtime and no
+// global runtime object storage is emitted when used inside consteval.
 template <typename T, bool = std::is_trivially_destructible_v<T>>
-struct msvc_fake_union {
+struct fake_union {
   union storage {
     char dummy{};
     T value;
     constexpr storage() noexcept : dummy{} {}
+#if REFL_COMPILER_MSVC
     constexpr ~storage() noexcept = default;
+#else
+    constexpr ~storage() noexcept {}
+#endif
   };
   inline static constexpr storage instance{};
 };
 
+#if REFL_COMPILER_MSVC
 template <typename T>
-struct msvc_fake_union<T, false> {
+struct fake_union<T, false> {
   union storage {
     char dummy{};
     T value;
@@ -184,9 +183,17 @@ struct msvc_fake_union<T, false> {
   inline static constinit storage instance{};
 };
 
+template <typename Ptr>
+struct msvc_member_ptr_box {
+  Ptr ptr;
+};
+
+template <typename Ptr>
+msvc_member_ptr_box(Ptr) -> msvc_member_ptr_box<Ptr>;
+
 template <auto MemberPtr>
 inline constexpr auto msvc_wrapped_member_ptr = msvc_member_ptr_box{
-    &(msvc_fake_union<std::remove_cvref_t<
+    &(fake_union<std::remove_cvref_t<
           typename member_ptr_traits<decltype(MemberPtr)>::owner_type>>::
           instance.value.*MemberPtr)};
 
@@ -198,17 +205,23 @@ consteval std::string_view msvc_extract_ptr_name() noexcept {
     ::refl::detail::consteval_fail("failed to parse MSVC member pointer sig");
     return {};
   }
-  constexpr auto body = sig.substr(0, end);
-  constexpr auto arrow = body.rfind("->");
-  if constexpr (arrow != std::string_view::npos) {
-    return trim_trailing_non_ident(body.substr(arrow + 2));
+  else {
+    constexpr auto body = sig.substr(0, end);
+    constexpr auto arrow = body.rfind("->");
+    if constexpr (arrow != std::string_view::npos) {
+      return trim_trailing_non_ident(body.substr(arrow + 2));
+    }
+    else {
+      constexpr auto sep = body.find_last_of(".:");
+      if constexpr (sep == std::string_view::npos) {
+        ::refl::detail::consteval_fail("failed to locate MSVC member separator");
+        return {};
+      }
+      else {
+        return trim_trailing_non_ident(body.substr(sep + 1));
+      }
+    }
   }
-  constexpr auto sep = body.find_last_of(".:");
-  if constexpr (sep == std::string_view::npos) {
-    ::refl::detail::consteval_fail("failed to locate MSVC member separator");
-    return {};
-  }
-  return trim_trailing_non_ident(body.substr(sep + 1));
 }
 #endif
 

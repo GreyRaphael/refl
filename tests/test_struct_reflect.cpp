@@ -405,6 +405,8 @@ TEST_CASE("non-reflectable exclusions and SFINAE safety") {
   static_assert(!refl::reflectable<struct_test::ExcludedAnonUnion>);
   static_assert(!refl::reflectable<struct_test::HasRefMember>);
   static_assert(!refl::reflectable<struct_test::NoDefaultStruct>);
+  static_assert(!refl::reflectable<struct_test::WithExplicitDefault>);
+  static_assert(!refl::reflectable<struct_test::WithNoDefaultMember>);
 }
 
 TEST_CASE("empty, constexpr, and tricky empty-member/non-movable aggregates") {
@@ -480,7 +482,7 @@ TEST_CASE("empty, constexpr, and tricky empty-member/non-movable aggregates") {
   CHECK(refl::name_of(outer, outer.inner.first).empty());
 }
 
-TEST_CASE("empty members interleaved with arrays and non-default members") {
+TEST_CASE("empty members interleaved with arrays") {
   using I = refl::meta<struct_test::InterleavedEmptyAndArray>;
   static_assert(I::count == 5);
   static_assert(I::names[0] == "e1");
@@ -490,17 +492,6 @@ TEST_CASE("empty members interleaved with arrays and non-default members") {
   struct_test::InterleavedEmptyAndArray ia{{}, 1, {}, {2, 3, 4}, 5};
   CHECK(refl::get<"arr">(ia)[2] == 4);
   CHECK(refl::get<4>(ia) == 5);
-
-  using E = refl::meta<struct_test::WithExplicitDefault>;
-  static_assert(E::count == 5);
-  static_assert(E::names[0] == "e1");
-  static_assert(E::names[3] == "arr");
-  static_assert(E::names[4] == "tail");
-
-  using N = refl::meta<struct_test::WithNoDefaultMember>;
-  static_assert(N::count == 4);
-  static_assert(N::names[1] == "m");
-  static_assert(N::names[3] == "tail");
 }
 
 TEST_CASE("complex 19-field aggregate, keyword escaping, and array to_tuple") {

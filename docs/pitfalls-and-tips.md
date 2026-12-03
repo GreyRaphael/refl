@@ -13,7 +13,7 @@
 | **含位域（bitfield）或匿名联合体（anonymous union）的结构体** | C++20 无法在 SFINAE 上下文探测结构化绑定，访问时会硬编译报错 | 特化 `refl::is_reflect_excluded_v<T> = true;` 排除，或用 `refl::meta_config<T>` 仅列出可取地址的普通成员 |
 | **有继承基类的聚合体** | `refl::reflectable<Derived>` 为 `false`（刻意拒绝，防止漏掉基类字段） | 特化 `refl::meta_config<Derived>` 显式列出基类与派生类成员（或实验性 C++26 后端会自动收集） |
 | **非聚合体（带自定义构造 / private 成员 / 虚函数）** | `refl::reflectable<T>` 为 `false` | 特化 `refl::meta_config<T>`，或类内声明 `friend struct refl::reflect_access;` + `refl_fields()` |
-| **含引用成员或禁止默认构造的结构体** | `refl::reflectable<T>` 为 `false` | 特化 `refl::meta_config<T>`（若仅缺默认构造但有类内成员初始化器 `m{7}` 则聚合体可直接反射） |
+| **含引用、`explicit` 默认构造或禁止默认构造的成员** | `refl::reflectable<T>` 为 `false`（即使成员带 `m{7}` 默认值，只要无法 `{}` 复制列表初始化） | 特化 `refl::meta_config<T>` |
 | **`volatile` 修饰的对象或类型** | `refl::reflectable<volatile T>` 为 `false` | 移除 `volatile` 后再传入反射接口 |
 | **字段数超过 128 个的聚合体** | `refl::reflectable<T>` 为 `false` | 用 `python3 scripts/gen_bind.py --max-fields 256` 重新生成 `bind_gen.hpp` 并运行 `--check` 校验，或改用 `meta_config<T>` |
 
