@@ -17,8 +17,9 @@
 - **泛型 `expected`-like 短路协议**：
   - `for_each_field`、`dispatch_by_index`、`dispatch_by_name`、`dispatch_by_name_with_hint` 原生支持返回 `bool` 或任意 `expected<void, E>`（如 `std::expected`、`iguana::expected`、`tl::expected`）并自动短路传播错误，零耦合任何特定错误库。
 - **完整枚举反射**：
-  - 支持 `refl::enum_to_name`、`refl::name_to_enum`、`refl::enum_count`、`refl::enum_entries`、`refl::enum_values`、`refl::enum_names`、`refl::for_each_enum`。
-  - 支持自动范围探测（`refl::enum_range<E>`）、稀疏值列表（`enum_config<E>::values`）与自定义名值映射（`enum_config<E>::entries`）；C++26 预览后端下使用 `std::meta::enumerators_of`。
+  - 同时支持有作用域 `enum class` 与旧式无作用域 `enum`，提供 `refl::enum_to_name`、`refl::name_to_enum`、`refl::enum_count`、`refl::enum_entries`、`refl::enum_values`、`refl::enum_names`、`refl::for_each_enum`。
+  - 支持自动范围探测（`refl::enum_range<E>`，默认自动探测最大跨度 `4096`，超出需改用 `enum_config<E>`）、稀疏值列表（`enum_config<E>::values`）与自定义名值映射（`enum_config<E>::entries`）；C++26 预览后端下使用 `std::meta::enumerators_of`。
+  - **旧式无作用域枚举说明**：无固定底层类型的 `enum` 若在常量表达式中强转超出其位宽范围的枚举值，在 C++ 标准与 Clang 20+ 下属于 UB / 硬错误；需要越界枚举值或严格跨编译器兼容时，请为枚举指定固定底层类型（如 `enum Code : int`）或特化 `refl::enum_config<E>`。
 - **C++26 P2996 实验性预览后端（Preview，默认 `REFL_ENABLE_CXX26=OFF`）**：
   - `include/refl/backend_cxx26.hpp` 提供实验性预览支持（需要支持 P2996 `<meta>` 与 `-freflection` 的试验编译器），支持继承体系基类递归收集、`refl::skip_base` / `refl::skip_base_v`、`[[= ...]]` 注解与 `attr_tag` 统一桥接；生产环境请继续使用默认 C++20+ 后端。
 
@@ -75,6 +76,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFL_BUILD_BENCHMARKS=
 cmake --build build
 ctest --test-dir build --output-on-failure
 ./build/basic_usage
+./build/struct_printer
 ./build/bench_dispatch
 ```
 
