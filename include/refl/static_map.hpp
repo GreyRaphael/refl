@@ -1,9 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -58,70 +58,16 @@ struct empty_map_storage {};
 
 [[nodiscard]] REFL_FORCE_INLINE constexpr bool sv_eq_same_len(
     const char* a, const char* b, std::size_t len) noexcept {
-  if (std::is_constant_evaluated()) {
-    for (std::size_t i = 0; i < len; ++i) {
-      if (a[i] != b[i]) {
-        return false;
-      }
-    }
-    return true;
-  }
-  if (len <= 8) {
-    if (len >= 4) {
-      std::uint32_t a0 = 0;
-      std::uint32_t b0 = 0;
-      std::uint32_t a1 = 0;
-      std::uint32_t b1 = 0;
-      std::memcpy(&a0, a, 4);
-      std::memcpy(&b0, b, 4);
-      std::memcpy(&a1, a + len - 4, 4);
-      std::memcpy(&b1, b + len - 4, 4);
-      return ((a0 ^ b0) | (a1 ^ b1)) == 0;
-    }
-    if (len >= 2) {
-      std::uint16_t a0 = 0;
-      std::uint16_t b0 = 0;
-      std::memcpy(&a0, a, 2);
-      std::memcpy(&b0, b, 2);
-      return a0 == b0 && a[len - 1] == b[len - 1];
-    }
-    return len == 0 || a[0] == b[0];
-  }
-  if (len <= 16) {
-    std::uint64_t a0 = 0;
-    std::uint64_t b0 = 0;
-    std::uint64_t a1 = 0;
-    std::uint64_t b1 = 0;
-    std::memcpy(&a0, a, 8);
-    std::memcpy(&b0, b, 8);
-    std::memcpy(&a1, a + len - 8, 8);
-    std::memcpy(&b1, b + len - 8, 8);
-    return ((a0 ^ b0) | (a1 ^ b1)) == 0;
-  }
-  return std::char_traits<char>::compare(a, b, len) == 0;
+  return len == 0 || std::char_traits<char>::compare(a, b, len) == 0;
 }
 
-template <bool Wide>
-struct string_hash_slot;
-
-template <>
-struct string_hash_slot<false> {
+struct string_hash_slot {
   using index_t = std::uint16_t;
   using len_t = std::uint16_t;
   static constexpr index_t empty_idx = 0xFFFFu;
   std::uint32_t hash_tag{0};
   std::uint16_t len{0};
   std::uint16_t entry_idx{empty_idx};
-};
-
-template <>
-struct string_hash_slot<true> {
-  using index_t = std::uint32_t;
-  using len_t = std::uint32_t;
-  static constexpr index_t empty_idx = 0xFFFFFFFFu;
-  std::uint32_t hash_tag{0};
-  std::uint32_t len{0};
-  std::uint32_t entry_idx{empty_idx};
 };
 
 }  // namespace detail
@@ -134,12 +80,13 @@ struct string_map_entry {
 
 template <std::size_t N>
 class static_string_map {
+  static_assert(N <= 65534, "static_string_map supports at most 65534 entries");
+
  public:
   static constexpr std::size_t linear_threshold = 4;
   static constexpr bool use_hash = (N > linear_threshold);
   static constexpr std::size_t table_cap = use_hash ? next_pow2(N * 2) : 1;
-  static constexpr bool use_wide_slot = (N > 65534);
-  using slot_t = detail::string_hash_slot<use_wide_slot>;
+  using slot_t = detail::string_hash_slot;
 
   consteval explicit static_string_map(
       const std::array<std::string_view, N>& keys) {
@@ -210,19 +157,10 @@ class static_string_map {
       if (len < 64) {
         len_mask_ |= (std::uint64_t{1} << len);
       }
-      if constexpr (!use_wide_slot) {
-        if (len > static_cast<std::size_t>(
-                      std::numeric_limits<std::uint16_t>::max())) {
-          ::refl::detail::consteval_fail(
-              "key length exceeds static_string_map 16-bit slot limit");
-        }
-      }
-      else {
-        if (len > static_cast<std::size_t>(
-                      std::numeric_limits<std::uint32_t>::max())) {
-          ::refl::detail::consteval_fail(
-              "key length exceeds static_string_map 32-bit slot limit");
-        }
+      if (len > static_cast<std::size_t>(
+                    std::numeric_limits<std::uint16_t>::max())) {
+        ::refl::detail::consteval_fail(
+            "key length exceeds static_string_map 16-bit slot limit");
       }
     }
     if constexpr (!use_hash) {
@@ -306,49 +244,6 @@ constexpr std::uint64_t key_to_ordered_u64(KeyT k) noexcept {
   }
   else {
     return static_cast<std::uint64_t>(k);
-  }
-}
-
-template <typename KeyT>
-consteval void sift_down_int_entries(int_map_entry<KeyT>* arr,
-                                     std::size_t start,
-                                     std::size_t count) noexcept {
-  std::size_t root = start;
-  while (root * 2 + 1 < count) {
-    std::size_t child = root * 2 + 1;
-    std::size_t swap_idx = root;
-    if (key_to_ordered_u64(arr[swap_idx].key) <
-        key_to_ordered_u64(arr[child].key)) {
-      swap_idx = child;
-    }
-    if (child + 1 < count && key_to_ordered_u64(arr[swap_idx].key) <
-                                 key_to_ordered_u64(arr[child + 1].key)) {
-      swap_idx = child + 1;
-    }
-    if (swap_idx == root) {
-      return;
-    }
-    auto tmp = arr[root];
-    arr[root] = arr[swap_idx];
-    arr[swap_idx] = tmp;
-    root = swap_idx;
-  }
-}
-
-template <typename KeyT, std::size_t N>
-consteval void heapsort_int_entries(
-    std::array<int_map_entry<KeyT>, N>& entries) noexcept {
-  if constexpr (N <= 1) {
-    return;
-  }
-  for (std::size_t i = N / 2; i > 0; --i) {
-    sift_down_int_entries(entries.data(), i - 1, N);
-  }
-  for (std::size_t end = N - 1; end > 0; --end) {
-    auto tmp = entries[0];
-    entries[0] = entries[end];
-    entries[end] = tmp;
-    sift_down_int_entries(entries.data(), 0, end);
   }
 }
 
@@ -452,7 +347,12 @@ class static_int_map {
 
   consteval explicit static_int_map(
       std::array<int_map_entry<KeyT>, N> entries) {
-    detail::heapsort_int_entries(entries);
+    std::sort(entries.begin(), entries.end(),
+              [](const int_map_entry<KeyT>& a,
+                 const int_map_entry<KeyT>& b) noexcept {
+                return detail::key_to_ordered_u64(a.key) <
+                       detail::key_to_ordered_u64(b.key);
+              });
     for (std::size_t i = 1; i < N; ++i) {
       if (entries[i - 1].key == entries[i].key) {
         ::refl::detail::consteval_fail("duplicate key in static_int_map");

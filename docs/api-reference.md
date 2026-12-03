@@ -110,7 +110,7 @@
 
 - `refl::fnv1a_64(std::string_view)`：`constexpr std::uint64_t` FNV-1a 哈希。
 - `refl::next_pow2(std::size_t)`：`consteval std::size_t` 向上取 2 的幂。
-- `refl::static_string_map<N>`：`N <= 4` 时线性扫描，`N > 4` 时采用长度掩码预过滤 + `fmix64(FNV-1a)` 开放寻址哈希表（`consteval` 构造，查重且禁止超长键）；`find(key)` 返回 `std::optional<std::size_t>`。
+- `refl::static_string_map<N>`：`N <= 4` 时线性扫描，`N > 4` 时采用长度掩码预过滤 + `fmix64(FNV-1a)` 开放寻址哈希表（`consteval` 构造，最大 `65534` 项，查重且禁止超长键）；`find(key)` 返回 `std::optional<std::size_t>`。
 - `refl::make_static_int_map<Entries>()`：根据 `std::array<int_map_entry<KeyT>, N>` 自动构造 `static_int_map`（跨度 `< 1024` 且密度 `>= 1/4` 时自动选用 O(1) 稠密表并按值域选最小槽位类型，否则选用无分支二分查找）。
 
 ```cpp
