@@ -199,8 +199,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "${TAG}" \
-            "refl-${TAG}-headers.tar.gz" \
-            "refl-${TAG}-headers.zip" \
-            --title "refl ${TAG}" \
-            --notes-file release_notes.md
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" \
+              --title "refl ${TAG}" \
+              --notes-file release_notes.md
+            gh release upload "${TAG}" \
+              "refl-${TAG}-headers.tar.gz" \
+              "refl-${TAG}-headers.zip" \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              "refl-${TAG}-headers.tar.gz" \
+              "refl-${TAG}-headers.zip" \
+              --title "refl ${TAG}" \
+              --notes-file release_notes.md
+          fi
